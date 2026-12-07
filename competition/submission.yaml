@@ -64,6 +64,11 @@ builds_on:
 - https://github.com/whitecircle/halo
 writeup: https://huggingface.co/spaces/flrngel/westward
 artifacts:
+- competition/westward/results/app-cost.json
+- competition/westward/results/base.json
+- competition/westward/results/candidate.json
+- competition/westward/results/comparison.json
+- competition/westward/results/drive-proof.json
 - competition/westward/results/hardware.json
 - competition/westward/results/inputs.json
 - competition/westward/results/parity.json
@@ -73,11 +78,16 @@ artifacts:
 agents:
 - name: Codex
   model: GPT-6
-notes: Private staging. Hub and Space destinations are reserved in this manifest as planned paths only. Publication, X permalink and final review are pending. Rebuild features with competition/westward/extract.py. Supply MODEL and SEED to finetune.eval_command.
+notes: Private staging. These Hub and Space URLs are planned, unpublished destinations. The X permalink and final review are pending. Rebuild features with competition/westward/extract.py. MODEL and SEED select a model and order for finetune.eval_command. The recorded drives are separate from the primary metric.
 limitations: The frozen backbone, local V4 prototype, V3 dataset and driving harness predate this port. The diagnostic cases were inspected previously. Reordered passes are not independent traffic. The Mac commute uses one development seed, a shared planner and a guard. No claim about generalization, parking or real roads.
 extra:
-  model: LiquidAI/d1-2B-MLX-4bit
-  revision: afeb4a3141bf4040cbc312d0ccc14eac719024c5
-  scorer_sha256: 9b533ca06ae019506bf5ad8adbd7ae484c7e732a53fb42f9c3f7b9c329499c9c
-  adapter_sha256: f3f37ea4b4da51bbde5657516139ca13edad274e210a7e432cd5cc9a0eae5756
-  simulator_commit: 9ed7ed7dbd28ec6e9c6dd18818603244215d0915
+  model: "LiquidAI/d1-2B-MLX-4bit"
+  revision: "afeb4a3141bf4040cbc312d0ccc14eac719024c5"
+  scorer_sha256: "9b533ca06ae019506bf5ad8adbd7ae484c7e732a53fb42f9c3f7b9c329499c9c"
+  adapter_sha256: "f3f37ea4b4da51bbde5657516139ca13edad274e210a7e432cd5cc9a0eae5756"
+  simulator_commit: "9ed7ed7dbd28ec6e9c6dd18818603244215d0915"
+  traffic_seed: "61583"
+  simulator_version: "0.13.148"
+  stock_drive: "9352.425 m, stalled on SW Barnes Road"
+  adapter_drive: "14427.712 m, Nike entrance reached in 3414.783 s"
+  comparison: "competition/westward/results/comparison.json"

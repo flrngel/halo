@@ -58,3 +58,18 @@ python3 training/d1/compare_commute.py "$RUN/base/drive.mp4" "$RUN/trained/drive
 Compare camera hashes, model imagery, observations, questions and instrumentation through the first different action. The simulated traffic can react differently afterwards. Compare common-time progress as well as the final distance. Success requires the correct approach within 10 m of the Nike entrance. The entry speed can be nonzero. The harness stops a run after less than 2 m of progress over 90 s or after the episode time limit.
 
 The car uses camera reconstruction, onboard readings, navigation and a planner. Steering and braking are automated by the shared controller. The operator view and recorded simulator contacts, actor identities, outcomes and route progress are evaluation channels. This system depends on simulated navigation and a curated city. It is a simulator research prototype with no real-world driving validation.
+
+## Measured result
+
+| Simulator 0.13.148, seed 61583 | Frozen D1 | Halo V4 |
+| --- | ---: | ---: |
+| Distance in the common 2,381 seconds | 9,352.425 m | 9,503.167 m |
+| Distance at termination | 9,352.425 m | 14,427.712 m |
+| Final event | Stalled | Reached Nike entrance |
+| Control intervals | 11,905 | 17,074 |
+| Guard holds | 3,259 | 4,432 |
+| Contacts, people hit, red crossings, off-road seconds | All zero | All zero |
+
+The first differing maneuver was at 56.6 s in observation 284, when stock D1 selected proceed and the adapter selected creep. In the baseline's final 90 seconds the guard required 445 of 450 decisions. The subsequent traffic states were not identical. The car with the adapter entered the destination radius at 14.2 mph after 3,414.783 simulated seconds. These are new runs from frame zero. The earlier local V4 drive is not counted here.
+
+See the [comparison](results/comparison.json), [drive hashes, exposure counts and distance traces](results/drive-proof.json), [training receipt](results/training.json), [independent scoring passes](results/test.json), [feature audit](results/inputs.json) and [platform costs](results/app-cost.json). The drive recorder stores a SHA-256 over the concatenated binary shard digests. For this one-file adapter, hash the binary SHA-256 of the weights once more to obtain the recorded policy revision. The comparison checks every exposure against its recorded camera file and verifies the applied controls. It does not validate the truth of every reconstructed object.
