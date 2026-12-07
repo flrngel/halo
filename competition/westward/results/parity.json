@@ -1,0 +1,18 @@
+{
+  "reference": "Local V4, for parity comparison only",
+  "maxAbsDifference": {
+    "centers.0": 0.0,
+    "centers.1": 0.0,
+    "centers.2": 0.0,
+    "centers.3": 0.0,
+    "centers.4": 0.0,
+    "restart.centers": 0.0,
+    "restart.weights": 1.4901161193847656e-08,
+    "weights.0": 0.0,
+    "weights.1": 0.0,
+    "weights.2": 0.0,
+    "weights.3": 0.0,
+    "weights.4": 0.0
+  },
+  "hashesVerified": true
+}

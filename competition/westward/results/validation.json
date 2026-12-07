@@ -1,0 +1,75 @@
+{
+  "split": "validation",
+  "baseModel": "LiquidAI/d1-2B-MLX-4bit",
+  "checkpoint": "f3f37ea4b4da51bbde5657516139ca13edad274e210a7e432cd5cc9a0eae5756",
+  "data": {
+    "features.safetensors": "f1541fbcde3fc7b93706b6762192e66a878467350588b874d9e0396bec765277",
+    "inputs.jsonl": "39890da4954c65cc39919d0c9df99a331d959f1d9e8d31a84eefddcc2de00016",
+    "targets.jsonl": "03049a7cf30594ebbc9a27046e9464cf3c9e0f1e9c967b0694764ce79139a21f"
+  },
+  "points": [
+    {
+      "base": {
+        "seed": 8421,
+        "correct": 8,
+        "total": 10,
+        "accuracy": 0.8,
+        "errors": [
+          3,
+          9
+        ],
+        "predictionSHA256": "dd5faf9fbca39d41e1597e81b7a09c8b9a855f8d9b5f1f958781a375d63ae710"
+      },
+      "adapter": {
+        "seed": 8421,
+        "correct": 10,
+        "total": 10,
+        "accuracy": 1.0,
+        "errors": [],
+        "predictionSHA256": "ec42233f432cb027b2205575cce1f3500fcb79e62e4eead1b53248b3a599e3d6"
+      }
+    },
+    {
+      "base": {
+        "seed": 8422,
+        "correct": 8,
+        "total": 10,
+        "accuracy": 0.8,
+        "errors": [
+          3,
+          9
+        ],
+        "predictionSHA256": "af29666b29ff7e50af676510d3a2f7bed5933a4cfd965ffc03a2a29fef732ae3"
+      },
+      "adapter": {
+        "seed": 8422,
+        "correct": 10,
+        "total": 10,
+        "accuracy": 1.0,
+        "errors": [],
+        "predictionSHA256": "03a4705348c2fa4b7adfba0c7415b61bf3c639bafcb0b362062c79453a40696a"
+      }
+    },
+    {
+      "base": {
+        "seed": 8423,
+        "correct": 8,
+        "total": 10,
+        "accuracy": 0.8,
+        "errors": [
+          3,
+          9
+        ],
+        "predictionSHA256": "e3e58eb53e5d868f62b0c63c8ccdf4da2c4647ff15c90910c3f16bb88273d585"
+      },
+      "adapter": {
+        "seed": 8423,
+        "correct": 10,
+        "total": 10,
+        "accuracy": 1.0,
+        "errors": [],
+        "predictionSHA256": "1d22aea9aa0bec24905ae15bd175809d07984b08830e25c867434fd24a83db5e"
+      }
+    }
+  ]
+}

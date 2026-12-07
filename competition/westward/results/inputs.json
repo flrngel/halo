@@ -1,0 +1,23 @@
+{
+  "rows": {
+    "train": 72,
+    "validation": 10,
+    "test": 28
+  },
+  "seeds": {
+    "train": [
+      8421,
+      17389
+    ],
+    "validation": [
+      8421,
+      17389
+    ],
+    "test": [
+      29443
+    ]
+  },
+  "duplicatePixels": 0,
+  "maxProbabilityError": 0.0,
+  "minTrainTestThumbnailRGBMeanAbsoluteError255": 3.0341434478759766
+}
