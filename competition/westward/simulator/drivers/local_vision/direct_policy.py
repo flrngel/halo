@@ -1,0 +1,492 @@
+"""D1 chooses a maneuver from reconstructed road observations and vehicle instruments."""
+
+import io
+import hashlib
+import math
+import base64
+from pathlib import Path
+
+from PIL import Image
+from huggingface_hub import snapshot_download
+import mlx.core as mx
+from mlx_vlm import load
+
+from .drive import MODEL, REVISION
+from .cruise import MPS_PER_MPH
+from .sensor_harness import SensorHarness
+from .memory_pressure import require_headroom
+from .maneuver_head import WEIGHTS, attach
+
+from .road_scene import CODES
+from .trajectory_planner import DESCRIPTIONS, DRIVE_ACCEL, SERVICE_DECEL, TrajectoryPlanner, signal_speed_after_step
+from .trajectory_tracking import STEERING_LOCK_DEG, requested_rack
+from .scene_view import draw_scene
+from .temporal_scene import RoadUserHistory
+from .decision_interval import DecisionInterval
+
+
+def queue_hold(previous, gap, speed, lead_speed):
+    if gap is None or gap > 5.5 or lead_speed > 1.5:
+        return False
+    if gap < 3.8 and speed < 1.3 and lead_speed < 0.8:
+        return True
+    return previous
+
+
+class SensorPolicy:
+    def __init__(self, itinerary, *, harness=None, checkpoint=None):
+        require_headroom()
+        # MLX otherwise sizes its reusable Metal pool against the whole device.
+        mx.set_memory_limit(4 * 1024**3)
+        mx.set_cache_limit(128 * 1024**2)
+        self.harness = harness if harness is not None else SensorHarness(itinerary)
+        self.queue_hold = False
+        self.planner = TrajectoryPlanner()
+        self.road_users = RoadUserHistory()
+        self.intent = DecisionInterval()
+        self.recent_context = []
+        self.initial_alternative = None
+        adapter = checkpoint is not None and (Path(checkpoint) / WEIGHTS).is_file()
+        path = str(checkpoint) if checkpoint is not None and not adapter else snapshot_download(
+            MODEL,
+            revision=REVISION,
+            allow_patterns=["*.safetensors", "*.json", "*.jinja"],
+        )
+        self.model = load(path)[0]
+        if adapter:
+            attach(self.model, Path(checkpoint))
+
+    def restore(self, state):
+        self.planner.restore(state)
+        self.road_users.restore(state.get("roadUserHistory", {}))
+        self.intent.active = state.get("activeIntent", {})
+        self.recent_context = state.get("recentContext", [])
+
+    def decide(self, jpeg, samples):
+        packet = self.harness.observe(jpeg, samples)
+        vehicle, vision, nav = packet["vehicle"], packet["vision"], packet["routeEstimate"]
+        speed = vehicle["wheelSpeedMps"]
+        closing = vision["closingMps"]
+        self.queue_hold = queue_hold(
+            self.queue_hold,
+            vision["frontGapM"],
+            max(0.0, speed),
+            max(0.0, speed - closing) if closing is not None else 0.0,
+        )
+        grid, crossing, edges = self.harness.ground, self.harness.crossing, self.harness.edges
+        scene = self.planner.plan(
+            packet,
+            self.harness.route,
+            grid,
+            crossing,
+            edges,
+            self.harness.time,
+            self.queue_hold,
+            self.harness.vectors,
+        )
+        allowed = {p["name"]: p for p in scene["plans"] if p["allowed"]}
+        criteria = {k: DESCRIPTIONS[k] for k in allowed}
+        # All local tracks remain in the visual scene and collision checks.
+        # Bound the language context while preserving forward and crossing risks.
+        conflicts = {c["actor"] for c in scene["conflicts"]}
+
+        def relevance(actor):
+            x, z = actor["at"]
+            priority = actor["id"] in conflicts or actor["relation"] in (
+                "ahead in lane",
+                "in crosswalk",
+                "crossing path",
+            )
+            return (not priority, abs(x) + abs(z))
+
+        now = self.harness.time
+        urgent = {a["id"] for a in scene["actors"] if a["relation"].startswith("blocking")
+                  or (a["relation"] in ("in crosswalk", "crossing path") and -2 < a["at"][1] < 18)}
+        corner = packet["surround"]["cornerHazard"]
+        if corner:
+            urgent.add(corner["id"])
+        # The guard above uses current sensor geometry, including a sudden intrusion.
+        # Perception memory feeds the deliberative policy and the reconstructed display.
+        self.road_users.update(scene["actors"], self.harness.route.inertial_pose(), now, urgent)
+        described = sorted(scene["actors"], key=relevance)[:6]
+
+        signal = scene["signal"]
+        inputs = {
+            "task": "Drive the indicated lane toward Nike. Read the front camera and the ego-forward "
+            "reconstruction. Each candidate is a checked path for the next control interval.",
+            "vehicle": vehicle,
+            "navigation": {k: nav[k] for k in ("street", "limitMph", "nextTurn")},
+            "road": {
+                "location": scene["location"],
+                "signalForOurApproach": signal["aspect"],
+                "signalEvidence": signal["source"],
+                "observedAspect": signal["observed"],
+                "signalObservationAgeS": (round(now-self.harness.signals.seen_at, 2)
+                                          if math.isfinite(self.harness.signals.seen_at) else None),
+                "governingHeads": [
+                    {"rightForwardM": h["at"], "views": list(h["boxes"]), "aspect": h["aspect"]}
+                    for h in signal["heads"]
+                    if h.get("onApproach")
+                ],
+                "stopLineAheadM": signal.get("stopLineM", signal["mappedLineM"]),
+                "clearingIntersection": signal["clearingIntersection"],
+                "continueOnAmber": signal["continueOnAmber"],
+                "visibleCrosswalk": bool(scene["crosswalk"]),
+                "forwardStripSurface": scene["map"]["cameraSurfaceBands"],
+                "plannedStopLineAheadM": scene["stopPositionM"],
+                "constraint": scene["rule"],
+                "occludedSides": list(scene["occludedSides"]),
+            },
+            "nearbyRoadUsers": [
+                {
+                    "trackId": a["id"],
+                    "kind": "rider (bicycle or motorcycle)" if a.get("cycleAmbiguous") else a["kind"],
+                    "relation": a["relation"],
+                    "rightForwardM": a["at"],
+                    "conflictsWith": next(
+                        (c["maneuvers"] for c in scene["conflicts"] if c["actor"] == a["id"]), []
+                    ),
+                    "inOneSecondM": a["forecast"][:1],
+                    "bodyCenterM": a["footprint"]["center"],
+                    "bodyAxisDegMod180": a["footprint"]["axisDeg"],
+                    "views": a["views"],
+                    "evidence": a.get("trackEvidence"),
+                }
+                for a in described
+            ],
+            "feasiblePaths": {
+                name: {
+                    "targetMph": round(p["targetMps"] / MPS_PER_MPH, 1),
+                    "inThreeSecondsM": p["timed"][-1][1:],
+                    "fasterTrafficApproachingFromBehind": bool(p["approachingFromRear"]),
+                }
+                for name, p in allowed.items()
+            },
+        }
+        # D1 accepts a single image with all camera tiles and an orthographic
+        # reconstruction. The reconstruction contains no operator pixels.
+        with Image.open(io.BytesIO(jpeg)) as sheet:
+            media = Image.new("RGB", (864, 360), (20, 27, 33))
+            media.paste(sheet.convert("RGB").resize((624, 264), Image.Resampling.BILINEAR), (0, 48))
+        texture = self.harness.surface.texture
+        view = Image.fromarray(draw_scene(grid, scene, texture=texture))
+        media.paste(view.resize((240, 360), Image.Resampling.BILINEAR), (624, 0))
+        if signal["continueOnAmber"]:
+            signal_instruction = (
+                "Green just changed to amber inside the measured braking distance. "
+                "Continue through on a feasible path when it is clear of road users."
+            )
+        elif signal["clearingIntersection"]:
+            signal_instruction = (
+                "Your front bumper entered with a permissive signal. Continue clearing the junction on a feasible "
+                "path. The next stop line is a separate approach. Yield to a road user in your path."
+            )
+        elif signal["mappedLineM"] is not None and (signal["associated"] or signal["mappedLineM"] <= 18):
+            signal_instruction = (
+                "Use the matched approach light. On green, depart when the path is clear. "
+                "For red, amber or unknown, use the offered braking speed toward the line and hold there."
+            )
+        else:
+            signal_instruction = "Continue toward the next junction when your path is clear."
+        query = {
+            "maneuver": {
+                "type": "choice",
+                "instructions": signal_instruction
+                + " Select the available path that safely advances the route. "
+                "Keep lane and pace for traffic alongside or approaching from behind. "
+                "A conflict listed for a different maneuver does not block your selected path. "
+                "A painted crosswalk can be empty. Yield for a person or vehicle entering your swept path. "
+                "Follow a moving lead at the offered gap. Creep for limited visibility or pass a slow queue "
+                "when a verified lane change is offered.",
+                "criteria": criteria,
+            }
+        }
+        meeting = allowed.get("slow_for_traffic", {}).get("oncomingSideMarginM")
+        forward = next((p for p in scene["plans"] if p["name"] == "proceed"), None)
+        if (set(allowed) == {"yield", "creep"} and forward and scene["stopPositionM"] is None
+                and scene["crosswalk"] is None and forward["reason"] in ("front corner occupied", "path occupied")):
+            conflict = forward["conflict"] or {}
+            corner = packet["surround"]["cornerHazard"] or {}
+            actor = next((a for a in scene["actors"] if a["id"] == conflict.get("actor", corner.get("id"))), None)
+            if (actor and actor["kind"] in ("car", "truck", "bus") and actor["ageS"] <= 0.21
+                    and actor["relation"] in ("alongside left", "alongside right", "blocking front left", "blocking front right")
+                    and not corner.get("crossing")):
+                reach = allowed["creep"]["timed"][-1][2]
+                inputs["road"]["constraint"] = f"The {actor['kind']} restricts the faster path."
+                criteria["creep"] = f"Advance {reach:.1f} m in the next three seconds beside this vehicle at walking speed."
+                query["maneuver"]["instructions"] += (
+                    " The faster path conflicts with nearby traffic. Assess the slower candidate on its own "
+                    "predicted arrival times. Hold if someone is entering that short passage."
+                )
+        if allowed.get("proceed", {}).get("checkedTurnPastQueue"):
+            inputs["feasiblePaths"]["proceed"]["checkedTurnPastQueue"] = True
+            criteria["proceed"] = "Continue the turn at walking speed along the open lane."
+            criteria["yield"] = "Brake for traffic entering the turn."
+            query["maneuver"]["instructions"] = signal_instruction + (
+                " You are partway through the turn. The queue in the windshield is outside the "
+                "curved path. Choose whether to continue the turn or stop for a new conflict."
+            )
+        if "back_off" in allowed:
+            retreat = allowed["back_off"]
+            inputs["feasiblePaths"]["back_off"]["visibleReverseDistanceM"] = abs(retreat["timed"][-1][2])
+            inputs["road"]["frontBlockedSeconds"] = scene["blockedForS"]
+            query["maneuver"]["instructions"] += (
+                " Your rear cameras show room for the offered short reverse maneuver. Decide whether backing "
+                "away gives the vehicle across your front enough room to move. Stop if the rear becomes occupied."
+            )
+        if meeting is not None:
+            inputs["feasiblePaths"]["slow_for_traffic"]["extraSideMarginM"] = meeting
+            inputs["road"]["constraint"] = "Oncoming vehicle beside the left front corner"
+            query["maneuver"]["instructions"] += (
+                " Two cameras located the approaching vehicle. The slow_for_traffic path stays in your lane "
+                "with extra room beside it at the offered speed. Yield if another road user enters your path."
+            )
+        for name, plan in allowed.items():
+            if (scene["checkedPassageS"] < 10 or name not in ("creep", "ease_left", "ease_right")
+                    or not plan["verifiedFlanks"]):
+                continue
+            alongside = [
+                {"kind": a["kind"], "side": "right" if a["at"][0] > 0 else "left"}
+                for a in scene["actors"] if a["id"] in plan["verifiedFlanks"]
+            ]
+            reach = plan["timed"][-1][2]
+            path = [x for x, z in plan["path"] if 0 <= z <= max(4, reach)]
+            motion = "straight" if max(map(abs, path)) < 0.1 else (
+                "slightly right" if path[-1] > 0 else "slightly left"
+            )
+            inputs["feasiblePaths"][name]["checkedPassage"] = {
+                "stationaryTrafficBesidePath": alongside, "travel": motion, "distanceM": reach,
+                "repeatedlyObservedS": scene["checkedPassageS"],
+            }
+            criteria[name] = (
+                f"Drive {motion} at walking speed. The next {reach:.1f} m fit beside the stopped vehicle "
+                "on camera-visible pavement."
+            )
+            criteria["yield"] = "Hold if a person, a vehicle, or a stop line blocks the passage itself."
+        if any("checkedPassage" in p for p in inputs["feasiblePaths"].values()):
+            query["maneuver"]["instructions"] += (
+                " Decide whether the measured passage beside stationary traffic is clear to drive. "
+                "A vehicle beside the passage restricts steering toward it. Each checked passage fits the "
+                "car body and leaves stopping room at the stated speed."
+            )
+        if "abort_change" in allowed:
+            continuation = next(
+                p for p in scene["plans"]
+                if p["name"] in ("proceed", "approach_stop", "approach_crosswalk", "approach_junction")
+            )
+            if not continuation["allowed"]:
+                recovery = allowed["abort_change"]
+                side = recovery["indicator"]
+                inputs["road"]["merge"] = {
+                    "intendedLaneBlockedBy": continuation["reason"],
+                    "originalLane": side,
+                    "clearReturnDistanceM": recovery["timed"][-1][2],
+                }
+                criteria["abort_change"] = (
+                    f"Drive forward at {recovery['targetMps'] / MPS_PER_MPH:.1f} mph, "
+                    f"steering {side} to center the car in its original lane."
+                )
+                criteria["yield"] = "Remain stopped if traffic occupies the return path."
+                query["maneuver"]["instructions"] += (
+                    " The attempted lane change is blocked. Your original lane has a checked return path. "
+                    "Decide whether to resume forward travel in that lane or wait for a conflict on the return path."
+                )
+        walls = {
+            side: round(v["stereoWall"]["faceM"] - 0.99, 2)
+            for side, v in scene["occludedSides"].items() if "stereoWall" in v
+        }
+        if walls:
+            inputs["road"]["wallClearanceFromBodyM"] = walls
+            query["maneuver"]["instructions"] += (
+                " Overlapping cameras measured the side wall beyond the lane edge. Follow a clear offered path "
+                "inside the stripe while checking traffic ahead."
+            )
+        margins = {side: round(v["observedMargin"]["bodySideLimitM"] - .99, 2)
+                   for side, v in scene["occludedSides"].items() if "observedMargin" in v}
+        if margins:
+            inputs["road"]["verifiedSideMarginFromBodyM"] = margins
+            query["maneuver"]["instructions"] += (
+                " Cameras verified room beside the car inside the painted edge. Choose a checked "
+                "in-lane path if the way ahead is clear."
+            )
+        if "clear_rear" in allowed:
+            query["maneuver"]["instructions"] += (
+                " The vehicle beside your rear bumper is stationary. The clear_rear path stays straight "
+                "and increases separation from it. Use that path to open space when the road ahead is clear."
+            )
+        if "approach_stop" in allowed and not signal["clearingIntersection"]:
+            remaining = round(max(0.0, scene["stopPositionM"] - 3.0), 1)
+            if not scene["rule"] or scene["rule"].startswith(("stop at ", "approach mapped stop line")):
+                inputs["road"]["constraint"] = f"Stopping position is {remaining} m ahead"
+            criteria["yield"] = "Brake at the current position for a traffic conflict immediately ahead."
+            criteria["approach_stop"] = f"Close the remaining {remaining} m to the stop line, then wait behind it."
+            query["maneuver"]["instructions"] = (
+                "Choose where to stop. The planned stopping position is ahead at the bar. If the approach "
+                "is open, advance toward that position. Stop here immediately if a road user blocks the approach."
+            )
+        if "approach_crosswalk" in allowed:
+            remaining = max(0.0, scene["stopPositionM"] - 3.0)
+            criteria["approach_crosswalk"] = f"Approach the occupied crossing and stop {remaining:.1f} m ahead."
+            query["maneuver"]["instructions"] += (
+                " Wait behind the crossing for a road user with priority. If its stopping position is still ahead "
+                "and your approach is clear, close the distance at the offered braking speed."
+            )
+        if "approach_junction" in allowed:
+            remaining = max(0.0, scene["stopPositionM"] - 3.0)
+            if scene.get("yieldForLeftTurn"):
+                criteria["approach_junction"] = f"Drive the clear {remaining:.1f} m up to the waiting position."
+                criteria["yield"] = "Brake at the current position if the approach itself is blocked or the wait point is reached."
+                query["maneuver"]["instructions"] = (
+                    "Choose where to wait for oncoming traffic. The offered approach ends before the turn. "
+                    "When the waiting position is still ahead and the approach is clear, advance to it. "
+                    "Enter the turn only after the opposing lanes clear."
+                )
+            else:
+                criteria["approach_junction"] = f"Advance to the near curb {remaining:.1f} m ahead and wait outside."
+                query["maneuver"]["instructions"] += (
+                    " A stopped vehicle occupies your path through the intersection. Keep the junction clear "
+                    "until there is space for your whole vehicle beyond it."
+                )
+        if "laneEndAheadM" in scene:
+            side = "left" if self.planner.lane_side > 0 else "right"
+            merge = "change_" + side
+            inputs["road"]["merging"] = {
+                "laneEndsInM": scene["laneEndAheadM"], "continuingLane": side,
+                "gapCheckedClear": merge in allowed,
+            }
+            if merge in allowed:
+                # The faster three-second path can lead directly into a stopped
+                # merge queue. Give D1 the downstream outcome of each candidate.
+                line = signal["mappedLineM"]
+                before_light = line is not None and 0 < line < scene["laneEndAheadM"] < line + 65
+                destination = "before the upcoming signal" if before_light else "before the lane ends"
+                for name, candidate in inputs["feasiblePaths"].items():
+                    candidate["routeLane"] = "continues to destination" if name == merge else "ends ahead"
+                criteria[merge] = f"Merge {side} through the verified opening now, into the continuing travel lane."
+                if "proceed" in allowed:
+                    criteria["proceed"] = "Stay in the ending lane and defer the required merge to a later gap."
+                query["maneuver"]["instructions"] = (
+                    f"Navigation requires the {side} lane {destination}. Which path puts you in position for "
+                    "the route ahead? The adjacent gap and swept path have just been checked. Use an open gap "
+                    "for the required merge. Defer if a road user or traffic control conflicts with entry."
+                )
+            else:
+                query["maneuver"]["instructions"] += (
+                    f" Your lane tapers out ahead. Merge {side} when the checked gap is open. "
+                    "If the gap is occupied, stay on the approach and wait before the road narrows."
+                )
+        forced, context, trigger = self.intent.event(now, inputs, urgent, vision["frontGapM"], vision["timeToContactS"])
+        previous = self.intent.active
+        inputs["temporal"] = dict(previousManeuver=previous.get("choice"),
+                                  intentAgeS=round(now-previous["start"], 2) if previous else None,
+                                  trigger=trigger, frontGapM=vision["frontGapM"], closingMps=closing,
+                                  timeToContactS=vision["timeToContactS"],
+                                  recent=[dict(secondsAgo=round(now-t, 2), **v) for t, v in self.recent_context])
+        answers, preference, scores = {}, None, {}
+        if forced:
+            choice = "yield"
+        elif trigger:
+            answers = self.model.system_one(inputs, query, media=[media])["answers"]
+            preference = answers["maneuver"]["choice"]
+            choice, scores = self.planner.rank(allowed, answers, scene)
+        else:
+            choice = previous["choice"]
+        intervention = self.initial_alternative is not None
+        if intervention:
+            if not preference or self.initial_alternative not in allowed:
+                raise ValueError("A paired intervention needs a feasible choice at the first model event")
+            choice, self.initial_alternative = self.initial_alternative, None
+        interval = self.intent.commit(now, choice, trigger, context, forced, inputs)
+        if intervention:
+            self.intent.active["intervention"] = True
+        if self.intent.active.get("intervention"):
+            interval["authority"] = "experiment"
+        if not self.recent_context or now - self.recent_context[-1][0] >= 0.6 - 1e-6:
+            snapshot = dict(speedMph=vehicle["speedMph"], maneuver=choice, signal=signal["aspect"],
+                            gapM=vision["frontGapM"], nearConflict=bool(urgent))
+            self.recent_context = (self.recent_context + [(now, snapshot)])[-3:]
+        plan = allowed[choice]
+        self.planner.accept(choice, self.harness.time, nav["stationM"])
+        target = plan["targetMps"]
+        gear = vehicle["gear"]
+        # Come to rest before shifting; continue to hold the brake during a shift.
+        wanted = "R" if choice == "back_off" else "D"
+        shifting = gear != wanted
+        if shifting and abs(speed) > 0.055:
+            wanted = gear
+        path = plan["path"]
+        if choice == "back_off" or shifting or (choice == "yield" and abs(speed) < 0.1):
+            steer = 0.0
+        else:
+            steer = requested_rack(path, speed, apex_ahead=plan.get("turnApexAheadM")) / STEERING_LOCK_DEG
+        uphill = -9.81 * math.sin(math.radians(vehicle["pitchDeg"])) * (-1 if wanted == "R" else 1)
+        acceleration = max(-SERVICE_DECEL, min(DRIVE_ACCEL, 1.20 * (abs(target) - abs(speed))))
+        if choice == "yield":
+            ttc = vision["timeToContactS"]
+            imminent = (ttc is not None and 0 <= ttc < 1.25) or any(
+                p["conflict"] and p["conflict"]["timeS"] <= 1 for p in scene["plans"] if p["name"] == "proceed"
+            )
+            acceleration = -8.5 if imminent else -SERVICE_DECEL
+        line = plan.get("stopBeforeM", scene["stopPositionM"])
+        if wanted == "D" and speed > 0 and line is not None:
+            # Tracking a falling speed target with proportional feedback leaves
+            # a speed error throughout braking. Apply the deceleration needed to
+            # preserve the stop-line envelope during this actual pedal interval.
+            next_speed = signal_speed_after_step(line, speed, 0.2)
+            acceleration = min(acceleration, (next_speed - speed) / 0.2)
+        force = acceleration + uphill + 0.92 + 0.0024 * speed**2
+        throttle = (
+            min(0.78, max(0.0, force / (0.92 + 4.8 * max(0.18, 1 - abs(speed) / 54))))
+            if abs(target) > 0.10
+            else 0.0
+        )
+        brake = min(1.0, max(0.0, -force / 8.5)) if abs(target) > 0.10 or abs(speed) > 0.15 else 0.92
+        if shifting:
+            throttle, brake = 0.0, 0.92
+        command = dict(steer=round(steer, 4), throttle=round(throttle, 4), brake=round(brake, 4))
+        if plan["indicator"] != "off":
+            command["indicator"] = plan["indicator"]
+        if wanted != gear:
+            command["gear"] = wanted
+        label = choice.replace("_", " ").title()
+        summary = scene["rule"] or ("Follow " + nav["street"])
+        png = io.BytesIO()
+        Image.fromarray(draw_scene(grid, scene, choice, texture=texture)).save(png, format="PNG")
+        camera_ground = io.BytesIO()
+        Image.fromarray(texture).save(camera_ground, format="PNG")
+        scene["groundTexturePng"] = base64.b64encode(camera_ground.getvalue()).decode("ascii")
+        scene["surfaceRows"] = ["".join(CODES[v] for v in row) for row in grid]
+        scene["selected"] = choice
+        scene["modelPreference"] = preference
+        scene["decisionSource"] = ("paired intervention" if interval["authority"] == "experiment" else
+                                   "single feasible safety hold" if forced else
+                                   "model maneuver" if preference else "continued model maneuver")
+        scene["trajectoryScores"] = scores
+        scene["gridSpec"] = {
+            "cellM": 0.30,
+            "topLeftCellCenter": [-14.25, 33.45],
+            "columnAxis": "right",
+            "rowAxis": "backward",
+            "classes": dict(
+                zip(
+                    CODES,
+                    ("unknown", "road", "sidewalk", "occluded", "white paint", "yellow paint", "crosswalk"),
+                )
+            ),
+        }
+        scene["forecastSeconds"] = [1, 2, 3]
+        detail = dict(
+            modelInput=inputs,
+            modelQuery=query if interval["modelCalled"] else {},
+            modelViewSHA256=hashlib.sha256(media.tobytes()).hexdigest(),
+            answers=answers,
+            observation=packet,
+            roadScene=scene,
+            decisionInterval=interval,
+            plannerState={**self.planner.state(), "roadUserHistory": self.road_users.tracks.copy(),
+                          "activeIntent": self.intent.active, "recentContext": self.recent_context},
+            guard=scene["rule"] if len(allowed) == 1 else None,
+            targetMph=target / MPS_PER_MPH,
+        )
+        self.scene_png = png.getvalue()
+        return command, label, summary, detail

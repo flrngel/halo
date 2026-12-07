@@ -1,0 +1,7 @@
+# Westward simulator snapshot
+
+This is the team's existing Westward simulator, version 0.13.148, from self-drive commit `9ed7ed7dbd28ec6e9c6dd18818603244215d0915`. It includes the driving runtime, map, recorder, review records and dataset builders used here. The standalone UI and the recording harness serve different purposes. Use the commands in the parent directory for policy comparisons. The map credits and data licenses are in [public/data/SOURCES.md](public/data/SOURCES.md). The three-dimensional city is approximate.
+
+The original simulator, control logic, V3 supervision, previous local V4 experiment and V4 menu features predate this Halo port. The feature functions from `maneuver_head.py` are factored into `maneuver_features.py` here so Halo can use them without importing Apple MLX. The steering, guards, perception, road and traffic code is shared between the two drivers. The simulator includes earlier research utilities. Their results are separate from the new measurements.
+
+The dataset card describes the source splits. Given the original recordings, `training/d1/episodes.py` exports decisions and outcomes, `branch_decisions.py` compares short forks, `focused_decisions.py` selects the V2 cases, and `contrast_data.py` extends these using reviewed differences. The public dataset includes the actual supervised rows, evidence, images and review ledgers, so reproducing the fit requires no historical recordings.
