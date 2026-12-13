@@ -1,0 +1,44 @@
+{
+  "baseModel": "LiquidAI/d1-2B-MLX-4bit",
+  "revision": "afeb4a3141bf4040cbc312d0ccc14eac719024c5",
+  "seed": 8421,
+  "backboneFrozen": true,
+  "rows": 121,
+  "trainer": "halo.trainers.reward.classification",
+  "optimizer": "MenuOptimizer",
+  "device": "NVIDIA H100 80GB HBM3",
+  "steps": 230,
+  "evaluations": [
+    28,
+    14,
+    9,
+    6,
+    230,
+    86
+  ],
+  "initial": [
+    13.16472744913432,
+    12.32046567352439,
+    4.095100295973207,
+    0.7831037318285199,
+    29.859417550945466,
+    13.16472744913432
+  ],
+  "final": [
+    8.736139392113191,
+    9.857091744666251,
+    2.4694404134130443,
+    0.3927057105666826,
+    7.522621387054448,
+    8.620835950594468
+  ],
+  "trainableParameters": 265,
+  "reloadMatches": 121,
+  "trainingFiles": {
+    "features.safetensors": "9700260e580e0b9dc9d335147874eaeff9ef26a34ff1da0487f1e5d2ef2f8a78",
+    "inputs.jsonl": "ead3ba1eeb7771cf9ba3f916da5ba5a0d1f6016216c782d81d9de80d627dff3d",
+    "targets.jsonl": "26993c583a3c8685b3b92ce2a0266d119b5fcfa50403a6a49a21108734d91d2e"
+  },
+  "sha256": "9101a0fbc09718f79f9c6c677a189704b7b0124e464dca9d23d01aa5ff52489e",
+  "seconds": 1.7588636659999999
+}

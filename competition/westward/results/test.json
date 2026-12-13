@@ -1,0 +1,84 @@
+{
+  "split": "test",
+  "baseModel": "LiquidAI/d1-2B-MLX-4bit",
+  "checkpoint": "9101a0fbc09718f79f9c6c677a189704b7b0124e464dca9d23d01aa5ff52489e",
+  "data": {
+    "features.safetensors": "53f4b20375be3017104755e5f8bd07aa417b30ed9d806a4d226b98079dfd3755",
+    "inputs.jsonl": "1b66c3348d1db2c8496d4d4085dd999678e0372a3bc292ebd7544af49088a870",
+    "targets.jsonl": "a0e982bedf9adfabd98123cf8ac7467603cf82340c273881fa8e8d0b92865f4f"
+  },
+  "points": [
+    {
+      "base": {
+        "seed": 8421,
+        "correct": 55,
+        "total": 58,
+        "accuracy": 0.9482758620689655,
+        "errors": [
+          11,
+          26,
+          27
+        ],
+        "predictionSHA256": "1364535b385c7653214f9870e4f7fce2227d6975b1dff205c932b0cfaf4ec9c1"
+      },
+      "adapter": {
+        "seed": 8421,
+        "correct": 57,
+        "total": 58,
+        "accuracy": 0.9827586206896551,
+        "errors": [
+          26
+        ],
+        "predictionSHA256": "dcf158b4e43304526e2d4647079116c1027fefd3d7ed45631ed981a23e260f52"
+      }
+    },
+    {
+      "base": {
+        "seed": 8422,
+        "correct": 55,
+        "total": 58,
+        "accuracy": 0.9482758620689655,
+        "errors": [
+          11,
+          26,
+          27
+        ],
+        "predictionSHA256": "0edcbe922c7cc966c17e70173390b96d3c62e328c2eb5303d7f2fc780a39ae7d"
+      },
+      "adapter": {
+        "seed": 8422,
+        "correct": 57,
+        "total": 58,
+        "accuracy": 0.9827586206896551,
+        "errors": [
+          26
+        ],
+        "predictionSHA256": "bb86e898cdce3d64f71b14d0e400075a2efdb16e9f660ebc81a6dd1998c56174"
+      }
+    },
+    {
+      "base": {
+        "seed": 8423,
+        "correct": 55,
+        "total": 58,
+        "accuracy": 0.9482758620689655,
+        "errors": [
+          11,
+          26,
+          27
+        ],
+        "predictionSHA256": "b8d3d131c1e6de32dba3b29f4529259a1ecdfcd4597f997fa5fc788c63102701"
+      },
+      "adapter": {
+        "seed": 8423,
+        "correct": 57,
+        "total": 58,
+        "accuracy": 0.9827586206896551,
+        "errors": [
+          26
+        ],
+        "predictionSHA256": "c0b07ab022be81c0b258b7fa8c78c3c2087f04f966973b046d38cfe3565d7428"
+      }
+    }
+  ]
+}

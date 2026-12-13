@@ -1,0 +1,46 @@
+[
+  {
+    "index": 11,
+    "image": "images/8058744d23ab6ad6261852001abded672e46d49e43500a6306b95547f5898f22.png",
+    "pixels": "862a31a0e8017e144d57ffdd75192351eeebc7f031cb8dec9e64a14cc9ce89da",
+    "reference": "creep",
+    "base": {
+      "yield": 0.5014603870972109,
+      "creep": 0.4985396129027892
+    },
+    "adapter": {
+      "yield": 0.11623014698630936,
+      "creep": 0.8837698530136907
+    }
+  },
+  {
+    "index": 26,
+    "image": "images/f8b8afa08a63b334a4b19bcc8e305069f3efa6df9ca5513f3c934da55033c932.png",
+    "pixels": "492551b4e77702524b4007524a783763e2760699c00930673cf540b2828f51cd",
+    "reference": "approach_junction",
+    "base": {
+      "yield": 0.48120241562992516,
+      "approach_junction": 0.19344705627898337,
+      "creep": 0.32535052809109155
+    },
+    "adapter": {
+      "yield": 0.425232055955105,
+      "approach_junction": 0.2853881438751575,
+      "creep": 0.2893798001697374
+    }
+  },
+  {
+    "index": 27,
+    "image": "images/ff16b1cf621fba7905b2e6e6282d8c59164546c67ad64987f337a32ebf88d30e.png",
+    "pixels": "364c358c3dcf8c0814a61c6578a1af7587a2f44afabd24f1ff786728df8050a4",
+    "reference": "creep",
+    "base": {
+      "yield": 0.5451488155179307,
+      "creep": 0.45485118448206935
+    },
+    "adapter": {
+      "yield": 0.1357680321465893,
+      "creep": 0.8642319678534107
+    }
+  }
+]

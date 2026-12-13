@@ -1,0 +1,21 @@
+{
+  "original": "7aecb0ee5434c0c5f3887beb8556f543d8d09f8ff7dac0d37ea3d5373dc6678c",
+  "export": "93cbe9019592eac9434b451d1e2c2d2ba9197e7d6da3e95747c8573312228e69",
+  "haloHead": "9101a0fbc09718f79f9c6c677a189704b7b0124e464dca9d23d01aa5ff52489e",
+  "choices": {
+    "train": {
+      "choicesMatched": 121,
+      "maxProbabilityError": 1.0029821291557273e-06
+    },
+    "validation": {
+      "choicesMatched": 27,
+      "maxProbabilityError": 1.1408893296760425e-07
+    },
+    "test": {
+      "choicesMatched": 58,
+      "maxProbabilityError": 4.257190242829001e-07
+    }
+  },
+  "unchangedAuxiliaryTensors": true,
+  "auxiliaryModules": 13
+}

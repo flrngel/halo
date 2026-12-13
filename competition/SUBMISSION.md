@@ -1,12 +1,19 @@
 # Westward · Teaching D1 when to leave a queue
 
-Team lead: @flrngel. Track `ft-hf`, partner `modal`. Planned public fork branch `codex/ft-hf-westward-r850`.
+Team lead: @flrngel
+Track `ft-hf` · Partner `modal` · Public fork branch `flrngel/halo` → `codex/ft-hf-westward-r850`
 
-We fit a maneuver adapter for `LiquidAI/d1-2B-MLX-4bit`. It uses camera-conditioned answer slots and onboard observations to distinguish a cautious restart from a necessary wait. Halo ClassificationTrainer learns the residual while D1 stays frozen. The underlying simulator, reviewed examples and local R850 driver predate this port.
+A car can wait too long when creeping forward would reveal the road. We added a maneuver adapter to `LiquidAI/d1-2B-MLX-4bit`. It adjusts the scores of available actions from the camera-conditioned D1 answer slot and onboard observations. Halo ClassificationTrainer optimized the adapter on a Modal H100. The D1 backbone stayed frozen. Mandatory yields still take precedence.
 
-The diagnostic compares both arms on the same previously inspected traffic cases. Scoring order varies while the examples remain fixed. The current private draft includes the CPU recipe check and image audit. The Modal measurement is pending. The reference drive is a separate local experiment.
+**The adapter matched 57 of 58 reviewed decisions, up from 55.** Both corrections were cautious restarts. The remaining error was an early yield on a junction approach. The [test](westward/results/test.json) used a separate traffic seed previously inspected during development. Each of three scoring orders produced the same result. [Validation](westward/results/validation.json) improved from 23 to 27 of 27. The Mac [reload drive](westward/results/local-reload.json) checked integration for 55 simulated seconds. The complete trip in the [writeup](https://huggingface.co/spaces/flrngel/westward) used the earlier local driver. These results establish neither a faster trip nor real-world safety.
 
-Use `run.command` from [the manifest](submission.yaml) for paired scoring or `finetune.eval_command` with MODEL and SEED for a single arm. The [recipe](westward/README.md) includes training and feature extraction. Results apply only to this simulated setting.
+Run from the checkout root in the pinned Halo image.
+
+```sh
+python competition/westward/evaluate.py --paired
+```
+
+The [manifest](submission.yaml) also pins a portable scorer that runs on the unmodified Halo base. The [recipe](westward/README.md) explains the frozen features, targets and evaluation. We reused our simulator, reviewed examples, local R850 decision design and driving modules. This submission adds the Halo training implementation, exported checkpoint and reproducible paired evaluation.
 
 ## Acknowledgment
 

@@ -3,23 +3,41 @@ track: ft-hf
 partner_tracks:
 - modal
 title: Westward · Teaching D1 when to leave a queue
-description: Fit a camera-conditioned maneuver adapter with Halo and measure the change in D1 choices on a separate traffic seed.
+description: We trained a camera-conditioned decision head in Halo to correct premature waits by frozen D1. On a separate simulated traffic seed it corrected two missed restarts and preserved all 55 correct choices.
 base_commit: "f872dce7b4711790923f7981f4140d48be60b4d3"
 run:
   command: python -c 'import hashlib,os,runpy,sys;from pathlib import Path;from huggingface_hub import hf_hub_download;p=os.environ.get("D1_SCORER") or hf_hub_download("flrngel/westward-d1-halo-r850","evaluate.pyz",token=False);hashlib.sha256(Path(p).read_bytes()).hexdigest()=="e9af5bb1e5ae2f8d0084115a5c39b6f6b9867d2f5221b9d8cd62647ac5e83b20" or sys.exit("Archive hash mismatch");runpy.run_path(p,run_name="__main__")' --paired
   config: competition/westward/recipe.yaml
   gpus: 1
   hardware: H100
-  minutes: null
+  minutes: 0.0047453
 result:
   metric: Exact maneuver agreement on 58 previously inspected simulated decisions
-  unit: correct choices out of 58
-  baseline: null
-  value: null
-  repeats: null
+  unit: correct decisions per split
+  baseline: 55
+  value: 57
+  repeats: 3
   seed: 8421
-  conditions: Each arm scores all 58 decisions from traffic seed 29443. Seeds 8421 through 8423 vary scoring order only. Frozen D1 representations, same menu, no test labels during prediction. Host scoring in the H100 job. The earlier Mac trip is separate.
-  points: []
+  conditions: Headline test on 58 inspected cases from seed 29443. Validation on 27 cases from excluded road sections reported separately. Both arms use identical D1 features and menus. Orders 8421 through 8423 change order only. The H100 trained the adapter. Host CPU scoring in the same job excludes network transfers. The trip film uses the earlier local head.
+  points:
+  - label: test / 58 cases / order 8421
+    baseline: 55
+    value: 57
+  - label: test / 58 cases / order 8422
+    baseline: 55
+    value: 57
+  - label: test / 58 cases / order 8423
+    baseline: 55
+    value: 57
+  - label: validation / 27 cases / order 8421
+    baseline: 23
+    value: 27
+  - label: validation / 27 cases / order 8422
+    baseline: 23
+    value: 27
+  - label: validation / 27 cases / order 8423
+    baseline: 23
+    value: 27
 optimization:
   category: ''
   dataset: ''
@@ -40,9 +58,9 @@ finetune:
   eval_data: https://huggingface.co/datasets/flrngel/westward-d1-r850-decisions/tree/main/features/test
   post: ''
 partner:
-  used: Modal H100 job configured. The current evidence is the local CPU preflight only.
+  used: One Modal H100 80 GB allocation ran the pinned Halo 1.3.0 training, checkpoint reload and paired diagnostics. The 23.89 s training process includes startup. Workspace usage displayed $0.04.
   url: https://huggingface.co/spaces/flrngel/westward
-  video: https://huggingface.co/spaces/flrngel/westward/resolve/main/drive.mp4
+  video: https://huggingface.co/spaces/flrngel/westward/resolve/main/halo-reload.mp4
 final_review: false
 trajectories: []
 builds_on:
@@ -52,17 +70,28 @@ builds_on:
 - https://github.com/Blaizzy/mlx-vlm
 - https://www.openstreetmap.org/copyright
 - https://github.com/whitecircle/halo
+- https://registry.opendata.aws/terrain-tiles/
+- https://download.bbbike.org/osm/bbbike/Portland/
+- https://github.com/ml-explore/mlx
+- https://github.com/scipy/scipy
 writeup: https://huggingface.co/spaces/flrngel/westward
 artifacts:
+- competition/westward/results/assembly.json
 - competition/westward/results/cpu-diagnostic.json
 - competition/westward/results/cpu-preflight.json
+- competition/westward/results/decisions.json
 - competition/westward/results/extraction.json
+- competition/westward/results/hardware.json
 - competition/westward/results/inputs.json
 - competition/westward/results/local-r850.json
+- competition/westward/results/local-reload.json
+- competition/westward/results/test.json
+- competition/westward/results/training.json
+- competition/westward/results/validation.json
 agents:
 - name: Codex
   model: GPT-6
-notes: Private staging. Hub and Space links are reserved destinations. No public submission or X post. Training and reloading on Modal are pending.
+notes: Custom D1 output adapter using Halo ClassificationTrainer. Frozen MLX features were computed on Apple silicon. The scorer recomputes the base readout. Orders test repeatability. Test and validation cases are fixed. No native D1 backbone training or generalized route improvement is claimed.
 limitations: The local simulator, curated supervision, local decision head and supporting driving modules predate this port. The evaluation seed was inspected previously. The backing map is preloaded and the guard can constrain the menu. No on-road safety claim.
 extra:
   model: "LiquidAI/d1-2B-MLX-4bit"
@@ -72,3 +101,13 @@ extra:
   simulator_version: "0.13.308"
   scorer_sha256: "e9af5bb1e5ae2f8d0084115a5c39b6f6b9867d2f5221b9d8cd62647ac5e83b20"
   local_reference: "competition/westward/results/local-r850.json"
+  adapter_sha256: "9101a0fbc09718f79f9c6c677a189704b7b0124e464dca9d23d01aa5ff52489e"
+  trainable_parameters: "265"
+  training_steps: "230"
+  train_size: "121"
+  probe_summary: "competition/westward/results/local-reload.json"
+  probe_seed: "503011"
+  probe_seconds: "55"
+  probe_simulator_commit: "b3bb9c040d23fb3017890557566f60439694dfc3"
+  image: "public.ecr.aws/whitecircle/halo:hopper-1.3.0"
+  modal_app_id: "ap-dgH9fG07fOVtF496Mhu6Lr"
