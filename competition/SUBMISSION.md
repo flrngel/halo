@@ -4,7 +4,7 @@ Team lead: @flrngel
 
 Track `ft-hf` · Partner `modal` · Public fork branch `flrngel/halo` → `codex/ft-hf-westward-r850`
 
-[Watch the film](https://youtu.be/ELs-PaCkbrw) · [Explore the camera decisions](https://huggingface.co/spaces/flrngel/westward) · [Model](https://huggingface.co/flrngel/westward-d1-halo-r850) · [Dataset](https://huggingface.co/datasets/flrngel/westward-d1-r850-decisions)
+[37-second clip on X](https://x.com/flrngel/status/2132230535623921693) · [Watch the film](https://youtu.be/ELs-PaCkbrw) · [Explore the camera decisions](https://huggingface.co/spaces/flrngel/westward) · [Model](https://huggingface.co/flrngel/westward-d1-halo-r850) · [Dataset](https://huggingface.co/datasets/flrngel/westward-d1-r850-decisions)
 
 A car can wait too long when creeping forward would reveal the road. We added a maneuver adapter to `LiquidAI/d1-2B-MLX-4bit`. It adjusts the scores of available actions from the camera-conditioned D1 answer slot and onboard observations. Halo ClassificationTrainer optimized the adapter on a Modal H100. The D1 backbone stayed frozen. Mandatory yields still take precedence.
 

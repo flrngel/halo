@@ -56,12 +56,12 @@ finetune:
   - 'Local ONNX: Xenova/segformer-b0-finetuned-cityscapes-1024-1024'
   eval_command: python competition/westward/evaluate.py --model "${MODEL:-flrngel/westward-d1-halo-r850}" --seed "${SEED:-8421}"
   eval_data: https://huggingface.co/datasets/flrngel/westward-d1-r850-decisions/tree/main/features/test
-  post: ''
+  post: https://x.com/flrngel/status/2132230535623921693
 partner:
   used: One Modal H100 80 GB allocation ran the pinned Halo 1.3.0 training, checkpoint reload and paired diagnostics. The 23.89 s training process includes startup. Workspace usage displayed $0.04.
   url: https://huggingface.co/spaces/flrngel/westward
   video: https://youtu.be/ELs-PaCkbrw
-final_review: false
+final_review: true
 trajectories: []
 builds_on:
 - https://huggingface.co/LiquidAI/d1-2B-MLX-4bit
@@ -90,7 +90,9 @@ artifacts:
 - competition/westward/results/validation.json
 agents:
 - name: Codex
-  model: GPT-6
+  model: Astra 6.2
+- name: Codex
+  model: Astra 6.3
 notes: Custom D1 output adapter using Halo ClassificationTrainer. Frozen MLX features were computed on Apple silicon. The scorer recomputes the base readout. Orders test repeatability. Test and validation cases are fixed. No native D1 backbone training or generalized route improvement is claimed.
 limitations: The local simulator, curated supervision, local decision head and supporting driving modules predate this port. The evaluation seed was inspected previously. The backing map is preloaded and the guard can constrain the menu. No on-road safety claim.
 extra:

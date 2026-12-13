@@ -4,7 +4,7 @@
 
 [![Westward film. A camera view of traffic approaching the Portland sign on Burnside Bridge. Play the 5 minute 50 second video on YouTube.](competition/westward/media/portland.jpg)](https://youtu.be/ELs-PaCkbrw)
 
-[**Watch on YouTube**](https://youtu.be/ELs-PaCkbrw) · [**Play the videos and explore each decision**](https://huggingface.co/spaces/flrngel/westward) · [Model](https://huggingface.co/flrngel/westward-d1-halo-r850) · [Dataset](https://huggingface.co/datasets/flrngel/westward-d1-r850-decisions) · [Recipe](competition/westward/README.md)
+[**37 seconds on X**](https://x.com/flrngel/status/2132230535623921693) · [**Full film on YouTube**](https://youtu.be/ELs-PaCkbrw) · [**Play the videos and explore each decision**](https://huggingface.co/spaces/flrngel/westward) · [Model](https://huggingface.co/flrngel/westward-d1-halo-r850) · [Dataset](https://huggingface.co/datasets/flrngel/westward-d1-r850-decisions) · [Recipe](competition/westward/README.md)
 
 | Jump to | What to look for |
 | --- | --- |
