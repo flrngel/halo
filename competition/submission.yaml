@@ -60,7 +60,7 @@ finetune:
 partner:
   used: One Modal H100 80 GB allocation ran the pinned Halo 1.3.0 training, checkpoint reload and paired diagnostics. The 23.89 s training process includes startup. Workspace usage displayed $0.04.
   url: https://huggingface.co/spaces/flrngel/westward
-  video: https://huggingface.co/spaces/flrngel/westward/resolve/main/halo-reload.mp4
+  video: https://youtu.be/ELs-PaCkbrw
 final_review: false
 trajectories: []
 builds_on:
