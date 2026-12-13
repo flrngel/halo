@@ -1,18 +1,33 @@
 # Westward
 
-**When should a stopped car move again?** We trained a small decision head for LiquidAI D1 with Halo on a Modal H100. It corrected two of three mistakes in 58 reviewed traffic scenes. Both times, the car could have crept forward to see more.
+**Burnside Bridge → Nike HQ** · Full drive · 8.97 mi · 37:26 in simulation · 4:43 at 8×
+
+https://github.com/user-attachments/assets/b04b7b24-fac5-4230-b585-32fa33f94528
+
+[**Play the original MP4**](https://flrngel-westward.static.hf.space/drive.mp4) · [Drive log](competition/westward/results/local-r850.json) · [YouTube film](https://youtu.be/ELs-PaCkbrw) · [37-second clip on X](https://x.com/flrngel/status/2132230535623921693)
+
+Our local D1 driver, R850, reached the Nike entrance in Beaverton with **zero contacts and zero red-light crossings**. The video runs continuously from the bridge to the Nike entrance, including every stop. Watch the estimated road beside the operator’s reference view.
+
+## When should a stopped car move again?
+
+After that drive, we trained a small decision head for LiquidAI D1 with Halo on a Modal H100. It corrected two of three mistakes in 58 reviewed traffic scenes. Both times, the car could have crept forward to see more. We tested the exported head in a [separate 55-second drive](competition/westward/results/local-reload.json).
+
+[**Explore the decisions**](https://huggingface.co/spaces/flrngel/westward) · [Model](https://huggingface.co/flrngel/westward-d1-halo-r850) · [Dataset](https://huggingface.co/datasets/flrngel/westward-d1-r850-decisions) · [Training recipe](competition/westward/README.md)
+
+<details>
+<summary>Watch the Halo experiment and brake comparison on YouTube</summary>
 
 [![Westward film. A camera view of traffic approaching the Portland sign on Burnside Bridge. Play the 5 minute 50 second video on YouTube.](competition/westward/media/portland.jpg)](https://youtu.be/ELs-PaCkbrw)
 
-[**37 seconds on X**](https://x.com/flrngel/status/2132230535623921693) · [**Full film on YouTube**](https://youtu.be/ELs-PaCkbrw) · [**Play the videos and explore each decision**](https://huggingface.co/spaces/flrngel/westward) · [Model](https://huggingface.co/flrngel/westward-d1-halo-r850) · [Dataset](https://huggingface.co/datasets/flrngel/westward-d1-r850-decisions) · [Recipe](competition/westward/README.md)
-
-| Jump to | What to look for |
+| In the 5:50 film | What to look for |
 | --- | --- |
 | [00:05 · Two restarts](https://youtu.be/ELs-PaCkbrw?t=5) | Two close calls between waiting and moving forward slowly. |
 | [00:19 · The miss](https://youtu.be/ELs-PaCkbrw?t=19) | A junction where the adapter still chooses to wait. |
 | [00:26 · Halo export](https://youtu.be/ELs-PaCkbrw?t=26) | The new checkpoint runs on a Mac. Watch the camera feeds, reconstructed road and D1 decisions. |
 | [00:35 · Brake replay](https://youtu.be/ELs-PaCkbrw?t=35) | The same D1 checkpoint with two versions of the brake controller. |
 | [01:00 · Full Portland drive](https://youtu.be/ELs-PaCkbrw?t=60) | All 14.43 km from Burnside Bridge to the Nike entrance at 8× with the earlier local driver. |
+
+</details>
 
 ## What changed
 
