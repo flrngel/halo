@@ -1,0 +1,23 @@
+{
+  "controls": "Fresh MLX feature extraction and CPU Torch preflight only",
+  "equalSourceFeatures": 206,
+  "headAgreement": {
+    "train": {
+      "choicesMatched": 121,
+      "maxProbabilityError": 1.0843193245513305e-06
+    },
+    "validation": {
+      "choicesMatched": 27,
+      "maxProbabilityError": 1.9158395625495928e-07
+    },
+    "test": {
+      "choicesMatched": 58,
+      "maxProbabilityError": 6.099449942065238e-07
+    }
+  },
+  "trainingHashes": {
+    "features.safetensors": "9700260e580e0b9dc9d335147874eaeff9ef26a34ff1da0487f1e5d2ef2f8a78",
+    "inputs.jsonl": "ead3ba1eeb7771cf9ba3f916da5ba5a0d1f6016216c782d81d9de80d627dff3d",
+    "targets.jsonl": "26993c583a3c8685b3b92ce2a0266d119b5fcfa50403a6a49a21108734d91d2e"
+  }
+}

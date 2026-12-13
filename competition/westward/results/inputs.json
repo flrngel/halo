@@ -1,8 +1,8 @@
 {
   "rows": {
-    "train": 72,
-    "validation": 10,
-    "test": 28
+    "train": 121,
+    "validation": 27,
+    "test": 58
   },
   "seeds": {
     "train": [

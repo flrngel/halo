@@ -43,13 +43,44 @@ class VisualLead:
 def following_target(cruise, ego, lead, gap):
     # Range is front-bumper clearance. Use a time gap for a pacing vehicle
     # and an independent stopping envelope for a stationary or braking one.
-    headway = 2.2 if cruise <= 30*MPS_PER_MPH else 4.
+    headway = 1.4 if cruise <= 30*MPS_PER_MPH else 1.6
+    # Track an opening queue more closely at city speeds. The full braking
+    # envelope below still applies at every speed. Restore nominal headway
+    # continuously as the range starts closing or the leader slows.
+    opening = min(1., max(0., 1. - (ego-lead)/1.5))
+    moving = min(1., max(0., (lead-1.5)/3.))
+    headway -= .2 * opening * moving
     usable = max(0., gap - 2.7 - 0.2 * max(0., ego - lead))
     # The output is a target speed. At equilibrium the gap is standstill
     # clearance plus headway times the lead speed. A stopped vehicle 15 m
     # away calls for a slowing approach, not an immediate stationary queue.
-    follow = lead + .48*(usable - headway*lead)
+    # The previous high-speed gain reversed the response to lead motion:
+    # a faster leader actually commanded a lower speed at the same distance.
+    surplus = usable - headway*lead
+    follow = lead + .55*surplus
+    # Close surplus space in a moving queue with an acceleration-limited
+    # approach. As the desired gap is reached, the extra term vanishes.
+    # A stationary leader, a shrinking gap or an undersized headway never
+    # gets a higher speed request. Keep the stopping envelope independent.
+    if surplus > 0 and lead >= ego and lead > 1.5:
+        follow += min(1.75, .35*surplus, .45*(lead-1.5), 1.5*(lead-ego))
+    # Anticipate an opening gap without reducing braking distance or the
+    # equilibrium headway. A stationary or slowing lead cannot get a boost.
+    if lead > ego and gap > 3.4:
+        follow += min(1.65, .45 * (lead - ego), .75 * (gap - 3.4))
     return min(cruise, max(0., follow), stopping_speed(gap, lead))
+
+
+def following_speed_after_step(speed, gap, lead, dt):
+    """Speed reachable now with room remaining if both vehicles brake."""
+    # A falling cruise setpoint alone cannot track a hard stop accurately.
+    # Reserve half a second and the static separation, including the ego
+    # distance covered by this pedal command. Assume the leader can brake
+    # more strongly than our normal service brake.
+    decel = 3.8
+    available = max(0., gap-2.7 + lead**2 / 12 - .5*speed*dt)
+    buffer = decel * (.45 + dt/2)
+    return max(0., sqrt(buffer**2 + 2*decel*available) - buffer)
 
 
 def mph_setting(value):

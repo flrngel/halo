@@ -1,6 +1,7 @@
 """Build an inspectable reproducible evaluation archive for a checkout without the new scripts."""
 
 import argparse
+import sys
 from pathlib import Path
 from zipfile import ZipFile, ZipInfo
 
@@ -19,7 +20,7 @@ def build(dest):
             info = ZipInfo(name)
             info.create_system = 3
             z.writestr(info, (ROOT / src).read_bytes())
-    print(sha(dest))
+    sys.stdout.write(sha(dest) + "\n")
 
 
 if __name__ == "__main__":

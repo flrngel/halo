@@ -3,18 +3,13 @@
 import argparse
 import json
 import math
+import sys
 import time
 from pathlib import Path
 
 import numpy as np
 import torch
 import yaml
-from datasets import Dataset
-from safetensors.numpy import save_file
-from scipy.optimize import _lbfgsb
-from torch import nn
-from transformers import PretrainedConfig, PreTrainedModel, TrainerCallback, set_seed
-
 from choice import (
     MODEL,
     RESTART,
@@ -30,6 +25,11 @@ from choice import (
     restart_representation,
     sha,
 )
+from datasets import Dataset
+from safetensors.numpy import save_file
+from scipy.optimize import _lbfgsb
+from torch import nn
+from transformers import PretrainedConfig, PreTrainedModel, TrainerCallback, set_seed
 
 
 class Menu(nn.Module):
@@ -57,7 +57,7 @@ class Adapter(PreTrainedModel):
     def __init__(self, data, targets):
         super().__init__(PretrainedConfig(num_labels=max(len(r[0]) for r in data)))
         groups = {}
-        for i, ((names, _, _, prior, _), y) in enumerate(zip(data, targets, strict=True)):
+        for i, ((names, _, _, _prior, _), y) in enumerate(zip(data, targets, strict=True)):
             if (
                 len(y["target"]) != len(names)
                 or min(y["target"]) < 0
@@ -67,9 +67,7 @@ class Adapter(PreTrainedModel):
                 raise ValueError("Invalid soft target")
             groups.setdefault(names, []).append(i)
         self.names = [
-            n
-            for n, ids in groups.items()
-            if any(n[np.argmax(data[i][3])] != targets[i]["label"] for i in ids)
+            n for n, ids in groups.items() if any(n[np.argmax(data[i][3])] != targets[i]["label"] for i in ids)
         ]
         if RESTART not in self.names:
             raise ValueError("Expected training examples for the restart action")
@@ -95,14 +93,15 @@ class Adapter(PreTrainedModel):
         save_file(
             arrays,
             path / WEIGHTS,
-            metadata=dict(schema=SCHEMA, model=MODEL, revision=REVISION, choices=json.dumps(self.names)),
+            metadata={"schema": SCHEMA, "model": MODEL, "revision": REVISION, "choices": json.dumps(self.names)},
         )
 
 
 class Search:
     """Reverse-communication L-BFGS-B. Each new gradient comes from a Halo training step."""
 
-    def __init__(self, n):
+    def __init__(self, n, tight=False):
+        self.tight = tight
         self.x = np.zeros(n)
         self.bounds = np.zeros(n), np.zeros(n), np.zeros(n, dtype=np.int32)
         history = 10
@@ -123,8 +122,8 @@ class Search:
                 *self.bounds,
                 loss,
                 grad,
-                1e7,
-                1e-5,
+                1000.0 if self.tight else 1e7,
+                1e-08 if self.tight else 1e-5,
                 self.work,
                 self.iwork,
                 self.task,
@@ -147,7 +146,10 @@ class Search:
 class MenuOptimizer(torch.optim.Optimizer):
     def __init__(self, model):
         super().__init__([m.weight for m in model.menus], {"lr": 1.0})
-        self.solvers = [Search(p.numel()) for p in self.param_groups[0]["params"]]
+        self.solvers = [
+            Search(m.weight.numel(), names == ("yield", "proceed"))
+            for m, names in zip(model.menus, [*model.names, None], strict=True)
+        ]
         self.initial = self.losses = None
 
     @torch.no_grad()
@@ -169,9 +171,10 @@ class MenuOptimizer(torch.optim.Optimizer):
 
 
 def fit(folder, output, seed, cpu=False):
-    from halo.configs.classification import ClassificationConfig
-    from halo.distributed.parallelism_config import ParallelismConfig
-    from halo.trainers.reward.classification import ClassificationTrainer
+    # Keep CPU preflight independent of the Halo GPU image.
+    from halo.configs.classification import ClassificationConfig  # noqa: PLC0415
+    from halo.distributed.parallelism_config import ParallelismConfig  # noqa: PLC0415
+    from halo.trainers.reward.classification import ClassificationTrainer  # noqa: PLC0415
 
     config_values = yaml.safe_load(Path(__file__).with_name("recipe.yaml").read_text())
     if seed is not None:
@@ -181,8 +184,8 @@ def fit(folder, output, seed, cpu=False):
     start = time.monotonic()
     data = list(features(folder))
     targets = records(folder / "targets.jsonl")
-    if folder.name != "train" or len(data) != 72 or len({x[-1] for x in data}) != len(data):
-        raise ValueError("Provide the 72 unique training rows")
+    if folder.name != "train" or len(data) != 121 or len({x[-1] for x in data}) != len(data):
+        raise ValueError("Provide the 121 unique training rows")
     output.mkdir(parents=True, exist_ok=False)
     model = Adapter(data, targets)
     model.to("cpu" if cpu else "cuda")
@@ -209,10 +212,7 @@ def fit(folder, output, seed, cpu=False):
 
     width = model.config.num_labels
     dataset = Dataset.from_list(
-        [
-            dict(input_ids=[i], labels=y["target"] + [0.0] * (width - len(y["target"])))
-            for i, y in enumerate(targets)
-        ]
+        [{"input_ids": [i], "labels": y["target"] + [0.0] * (width - len(y["target"]))} for i, y in enumerate(targets)]
     )
     config = ClassificationConfig(output_dir=str(output / "trainer"), use_cpu=cpu, **config_values)
     trainer = SlotTrainer(
@@ -240,27 +240,28 @@ def fit(folder, output, seed, cpu=False):
         names[np.argmax(predict(adapter, names, h, state, p))] == y["label"]
         for (names, h, state, p, _), y in zip(data, targets, strict=True)
     )
-    receipt = dict(
-        baseModel=MODEL,
-        revision=REVISION,
-        seed=seed,
-        backboneFrozen=True,
-        rows=len(data),
-        trainer=ClassificationTrainer.__module__,
-        optimizer=type(optimizer).__name__,
-        device="cpu" if cpu else torch.cuda.get_device_name(),
-        steps=result.global_step,
-        evaluations=[s.evaluations for s in optimizer.solvers],
-        initial=optimizer.initial,
-        final=after,
-        trainableParameters=sum(p.numel() for p in model.parameters()),
-        reloadMatches=reload_matches,
-        trainingFiles={p.name: sha(p) for p in sorted(folder.iterdir()) if p.is_file()},
-        sha256=sha(output / WEIGHTS),
-        seconds=time.monotonic() - start,
-    )
+    receipt = {
+        "baseModel": MODEL,
+        "revision": REVISION,
+        "seed": seed,
+        "backboneFrozen": True,
+        "rows": len(data),
+        "trainer": ClassificationTrainer.__module__,
+        "optimizer": type(optimizer).__name__,
+        "device": "cpu" if cpu else torch.cuda.get_device_name(),
+        "steps": result.global_step,
+        "evaluations": [s.evaluations for s in optimizer.solvers],
+        "initial": optimizer.initial,
+        "final": after,
+        "trainableParameters": sum(p.numel() for p in model.parameters()),
+        "reloadMatches": reload_matches,
+        "trainingFiles": {p.name: sha(p) for p in sorted(folder.iterdir()) if p.is_file()},
+        "sha256": sha(output / WEIGHTS),
+        "seconds": time.monotonic() - start,
+    }
     (output / "training.json").write_text(json.dumps(receipt, indent=2, allow_nan=False) + "\n")
-    print(json.dumps(receipt), flush=True)
+    sys.stdout.write(json.dumps(receipt) + "\n")
+    sys.stdout.flush()
 
 
 if __name__ == "__main__":

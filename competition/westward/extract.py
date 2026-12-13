@@ -12,6 +12,7 @@ from huggingface_hub import snapshot_download
 from mlx_vlm import load
 from mlx_vlm.models.d1_lfm3_vl.prompt import readout_table
 from safetensors.numpy import save_file
+from supervision import supervision
 
 ROOT = Path(__file__).resolve().parent / "simulator"
 sys.path[:0] = [str(ROOT), str(ROOT / "training/d1")]
@@ -23,10 +24,9 @@ def extract(data, output, split):
     require_headroom()
     mx.set_memory_limit(4 * 1024**3)
     mx.set_cache_limit(96 * 1024**2)
-    source = snapshot_download(
-        MODEL, revision=REVISION, allow_patterns=["*.safetensors", "*.json", "*.jinja"]
-    )
+    source = snapshot_download(MODEL, revision=REVISION, allow_patterns=["*.safetensors", "*.json", "*.jinja"])
     model = load(source)[0]
+    prefix = json.loads((data / "manifest.json").read_text())["splits"][split]["originalRows"]
     records = rows(data, split)
     slots, tables, features, inputs, labels = [], {}, {}, [], []
     with capture(model.engine) as observed:
@@ -46,30 +46,28 @@ def extract(data, output, split):
                 features["table." + tables[tokens]] = np.asarray(values, np.float16)
             names = list(question.criteria)
             inputs.append(
-                dict(
-                    pixels=row["pixels"],
-                    state=row["state"],
-                    actions=names,
-                    table=tables[tokens],
-                    forms=forms.tolist(),
-                    temperature=temperature,
-                )
+                {
+                    "pixels": row["pixels"],
+                    "state": row["state"],
+                    "actions": names,
+                    "table": tables[tokens],
+                    "forms": forms.tolist(),
+                    "temperature": temperature,
+                }
             )
-            labels.append(dict(label=row["label"], target=[row["targetDistribution"][n] for n in names]))
+            labels.append(supervision(row, names, split, i, prefix))
     features["slots"] = np.stack(slots).astype(np.float16)
     output.mkdir(parents=True, exist_ok=False)
-    meta = dict(
-        model=MODEL,
-        revision=REVISION,
-        split=split,
-        source=hashlib.sha256((data / split / "rows.jsonl").read_bytes()).hexdigest(),
-    )
+    meta = {
+        "model": MODEL,
+        "revision": REVISION,
+        "split": split,
+        "source": hashlib.sha256((data / split / "rows.jsonl").read_bytes()).hexdigest(),
+    }
     save_file(features, output / "features.safetensors", metadata=meta)
     for name, contents in (("inputs", inputs), ("targets", labels)):
-        (output / f"{name}.jsonl").write_text(
-            "".join(json.dumps(x, separators=(",", ":")) + "\n" for x in contents)
-        )
-    print(split, len(inputs), meta["source"])
+        (output / f"{name}.jsonl").write_text("".join(json.dumps(x, separators=(",", ":")) + "\n" for x in contents))
+    sys.stdout.write(f"{split} {len(inputs)} {meta['source']}\n")
 
 
 if __name__ == "__main__":

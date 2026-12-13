@@ -1,16 +1,12 @@
-# Westward • Learning when to move again
+# Westward · Teaching D1 when to leave a queue
 
-Team lead: @flrngel. Post-training track `ft-hf`, partner `modal`. Public fork branch `codex/ft-hf-westward-v4`.
+Team lead: @flrngel. Track `ft-hf`, partner `modal`. Planned public fork branch `codex/ft-hf-westward-r850`.
 
-We trained a maneuver adapter for `LiquidAI/d1-2B-MLX-4bit` with Halo ClassificationTrainer on Modal H100. It adjusts the model's calibrated choice scores using a frozen camera-conditioned representation and onboard measurements. At a standstill with limited side visibility, a specialized readout weighs the visible road ahead. A shared planner and guard handle feasible paths and compulsory stops.
+We fit a maneuver adapter for `LiquidAI/d1-2B-MLX-4bit`. It uses camera-conditioned answer slots and onboard observations to distinguish a cautious restart from a necessary wait. Halo ClassificationTrainer learns the residual while D1 stays frozen. The underlying simulator, reviewed examples and local R850 driver predate this port.
 
-**Result** — Frozen D1 matched 25 of 28 reference choices. With the adapter it matched 27 of 28. Three paired passes over traffic seed 29443 reproduced that result. Two cautious departures improved. One junction approach remained incorrect. The scoring order changes on each pass. The examples are the same and had been inspected during development.
+The diagnostic compares both arms on the same previously inspected traffic cases. Scoring order varies while the examples remain fixed. The current private draft includes the CPU recipe check and image audit. The Modal measurement is pending. The reference drive is a separate local experiment.
 
-**Separate drive** — On the same 0.13.148 harness and traffic seed 61583, stock D1 stopped on SW Barnes Road at 9,352.425 m. Halo V4 reached the Nike entrance at 14,427.712 m in 3,414.783 simulated seconds. The guard constrained the baseline at its final stop. Both runs had zero recorded contacts. See [the audit](westward/results/comparison.json).
-
-**Reproduce** — Run `run.command` from [submission.yaml](submission.yaml) in the Halo image. It verifies the small evaluation archive and scores both arms. For one arm set `MODEL` and `SEED` and run `finetune.eval_command`. The [recipe guide](westward/README.md) covers retraining, checks on the original images and separate full drives on Apple silicon.
-
-**Reuse and limits** — Our simulator, local V4 prototype, V3 supervision and the frozen LiquidAI backbone predate the port. The Halo optimization, export and portable evaluator are new. Third-party perception and geodata are credited in the manifest and source notes. The single simulated commute is a development case. The project provides no evidence of real-world safety.
+Use `run.command` from [the manifest](submission.yaml) for paired scoring or `finetune.eval_command` with MODEL and SEED for a single arm. The [recipe](westward/README.md) includes training and feature extraction. Results apply only to this simulated setting.
 
 ## Acknowledgment
 

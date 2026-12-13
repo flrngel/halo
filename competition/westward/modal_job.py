@@ -13,7 +13,7 @@ import modal
 IMAGE = "public.ecr.aws/whitecircle/halo:hopper-1.3.0"
 HERE = Path(__file__).resolve().parent
 ROOT = Path("/opt/contest")
-app = modal.App("westward-d1-v4-halo")
+app = modal.App("westward-d1-r850-halo")
 if modal.is_local():
     # No model or service secrets. Only the public trainer code, the recipe
     # and the small feature splits are needed on the GPU worker.
@@ -36,7 +36,7 @@ else:
     image = None
 
 
-@app.function(image=image, gpu="H100", retries=0, timeout=150, max_containers=1, scaledown_window=2)
+@app.function(image=image, gpu="H100", retries=0, timeout=180, max_containers=1, scaledown_window=2)
 def run():
     env = dict(
         os.environ,
@@ -59,7 +59,8 @@ def run():
             return result.stdout.strip().splitlines()[-1], time.monotonic() - start
 
         message, train_time = invoke("competition/westward/train.py", out, "--data", "/data")
-        print(message, flush=True)
+        sys.stdout.write(message + "\n")
+        sys.stdout.flush()
         receipt = json.loads(message)
         if "H100" not in receipt["device"] or receipt["reloadMatches"] != receipt["rows"]:
             raise ValueError("Unexpected hardware or reload regression")
@@ -67,20 +68,18 @@ def run():
         digest, _ = invoke("competition/westward/package_eval.py", program)
         timing = {}
         for split in ("validation", "test"):
-            measured, timing[split] = invoke(
-                program, "--model", out, "--data", "/data", "--paired", "--split", split
-            )
+            measured, timing[split] = invoke(program, "--model", out, "--data", "/data", "--paired", "--split", split)
             report = json.loads(measured)
             if receipt["sha256"] != report["checkpoint"]:
                 raise ValueError("Different adapter scored")
             (out / f"{split}.json").write_text(json.dumps(report, indent=2) + "\n")
-        hardware = dict(
-            image=IMAGE,
-            device=receipt["device"],
-            trainingProcessSeconds=train_time,
-            scorerSHA256=digest,
-            evaluationProcessSeconds=timing,
-        )
+        hardware = {
+            "image": IMAGE,
+            "device": receipt["device"],
+            "trainingProcessSeconds": train_time,
+            "scorerSHA256": digest,
+            "evaluationProcessSeconds": timing,
+        }
         (out / "hardware.json").write_text(json.dumps(hardware, indent=2) + "\n")
         return {p.name: p.read_bytes() for p in out.iterdir() if p.is_file()}
 
@@ -94,4 +93,4 @@ def main(output: str):
     folder.mkdir(parents=True)
     for name, content in result.items():
         (folder / name).write_bytes(content)
-    print((folder / "hardware.json").read_text())
+    sys.stdout.write((folder / "hardware.json").read_text())

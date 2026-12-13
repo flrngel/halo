@@ -1,35 +1,25 @@
-# White Circle Halo Competition. See competition/SUBMISSION.md and westward/README.md.
 schema: 1
 track: ft-hf
 partner_tracks:
 - modal
-title: 'Westward: camera-conditioned restart decisions for D1'
-description: Learn regularized residuals on the frozen D1 maneuver slot and compare matched drives to the Nike entrance.
-base_commit: f872dce7b4711790923f7981f4140d48be60b4d3
+title: Westward · Teaching D1 when to leave a queue
+description: Fit a camera-conditioned maneuver adapter with Halo and measure the change in D1 choices on a separate traffic seed.
+base_commit: "f872dce7b4711790923f7981f4140d48be60b4d3"
 run:
-  command: python -c 'import hashlib,os,runpy,sys;from pathlib import Path;from huggingface_hub import hf_hub_download;p=os.environ.get("D1_SCORER") or hf_hub_download("flrngel/westward-d1-halo-v4","evaluate.pyz",token=False);hashlib.sha256(Path(p).read_bytes()).hexdigest()=="9b533ca06ae019506bf5ad8adbd7ae484c7e732a53fb42f9c3f7b9c329499c9c" or sys.exit("Archive hash mismatch");runpy.run_path(p,run_name="__main__")' --paired
+  command: python -c 'import hashlib,os,runpy,sys;from pathlib import Path;from huggingface_hub import hf_hub_download;p=os.environ.get("D1_SCORER") or hf_hub_download("flrngel/westward-d1-halo-r850","evaluate.pyz",token=False);hashlib.sha256(Path(p).read_bytes()).hexdigest()=="e9af5bb1e5ae2f8d0084115a5c39b6f6b9867d2f5221b9d8cd62647ac5e83b20" or sys.exit("Archive hash mismatch");runpy.run_path(p,run_name="__main__")' --paired
   config: competition/westward/recipe.yaml
   gpus: 1
   hardware: H100
-  minutes: 0.0047999874333333045
+  minutes: null
 result:
-  metric: Exact maneuver agreement on the 28-case diagnostic split
-  unit: correct choices out of 28
-  baseline: 25
-  value: 27
-  repeats: 3
+  metric: Exact maneuver agreement on 58 previously inspected simulated decisions
+  unit: correct choices out of 58
+  baseline: null
+  value: null
+  repeats: null
   seed: 8421
-  conditions: Each order (8421, 8422, 8423) scores every item of traffic seed 29443 once per arm. Deterministic argmax from frozen 4-bit MLX D1 slots, tied token rows and calibration. Only the residual differs. One H100 job, host NumPy scoring. Time excludes network transfers. The Mac drive is separate.
-  points:
-  - label: test order 8421
-    baseline: 25
-    value: 27
-  - label: test order 8422
-    baseline: 25
-    value: 27
-  - label: test order 8423
-    baseline: 25
-    value: 27
+  conditions: Each arm scores all 58 decisions from traffic seed 29443. Seeds 8421 through 8423 vary scoring order only. Frozen D1 representations, same menu, no test labels during prediction. Host scoring in the H100 job. The earlier Mac trip is separate.
+  points: []
 optimization:
   category: ''
   dataset: ''
@@ -37,20 +27,20 @@ optimization:
   dataset_reason: ''
   post: ''
 finetune:
-  checkpoint: https://huggingface.co/flrngel/westward-d1-halo-v4
+  checkpoint: https://huggingface.co/flrngel/westward-d1-halo-r850
   recipe: competition/westward/recipe.yaml
-  command: PYTHONPATH=. python competition/westward/train.py /tmp/westward-adapter --data flrngel/westward-d1-decisions
-  dataset: https://huggingface.co/datasets/flrngel/westward-d1-decisions
-  dataset_code: competition/westward/simulator/training/d1/contrast_data.py
+  command: PYTHONPATH=. python competition/westward/train.py /tmp/westward-adapter --data flrngel/westward-d1-r850-decisions
+  dataset: https://huggingface.co/datasets/flrngel/westward-d1-r850-decisions
+  dataset_code: competition/westward/simulator/training/d1/flow_decisions.py
   generated_with:
   - 'Local MLX: LiquidAI/d1-2B-MLX-4bit'
   - 'Local ONNX: opencv/object_detection_yolox'
   - 'Local ONNX: Xenova/segformer-b0-finetuned-cityscapes-1024-1024'
-  eval_command: python competition/westward/evaluate.py --model "${MODEL:-flrngel/westward-d1-halo-v4}" --seed "${SEED:-8421}"
-  eval_data: https://huggingface.co/datasets/flrngel/westward-d1-decisions/tree/main/features/test
+  eval_command: python competition/westward/evaluate.py --model "${MODEL:-flrngel/westward-d1-halo-r850}" --seed "${SEED:-8421}"
+  eval_data: https://huggingface.co/datasets/flrngel/westward-d1-r850-decisions/tree/main/features/test
   post: ''
 partner:
-  used: Modal ran one H100 fit, checkpoint reload and three paired scoring orders per split in the public Halo image. Local MLX ran the frozen backbone and simulation.
+  used: Modal H100 job configured. The current evidence is the local CPU preflight only.
   url: https://huggingface.co/spaces/flrngel/westward
   video: https://huggingface.co/spaces/flrngel/westward/resolve/main/drive.mp4
 final_review: false
@@ -64,30 +54,21 @@ builds_on:
 - https://github.com/whitecircle/halo
 writeup: https://huggingface.co/spaces/flrngel/westward
 artifacts:
-- competition/westward/results/app-cost.json
-- competition/westward/results/base.json
-- competition/westward/results/candidate.json
-- competition/westward/results/comparison.json
-- competition/westward/results/drive-proof.json
-- competition/westward/results/hardware.json
+- competition/westward/results/cpu-diagnostic.json
+- competition/westward/results/cpu-preflight.json
+- competition/westward/results/extraction.json
 - competition/westward/results/inputs.json
-- competition/westward/results/parity.json
-- competition/westward/results/test.json
-- competition/westward/results/training.json
-- competition/westward/results/validation.json
+- competition/westward/results/local-r850.json
 agents:
 - name: Codex
   model: GPT-6
-notes: Private staging. These Hub and Space URLs are planned, unpublished destinations. The X permalink and final review are pending. Rebuild features with competition/westward/extract.py. MODEL and SEED select a model and order for finetune.eval_command. The recorded drives are separate from the primary metric.
-limitations: The frozen backbone, local V4 prototype, V3 dataset and driving harness predate this port. The diagnostic cases were inspected previously. Reordered passes are not independent traffic. The Mac commute uses one development seed, a shared planner and a guard. No claim about generalization, parking or real roads.
+notes: Private staging. Hub and Space links are reserved destinations. No public submission or X post. Training and reloading on Modal are pending.
+limitations: The local simulator, curated supervision, local decision head and supporting driving modules predate this port. The evaluation seed was inspected previously. The backing map is preloaded and the guard can constrain the menu. No on-road safety claim.
 extra:
   model: "LiquidAI/d1-2B-MLX-4bit"
   revision: "afeb4a3141bf4040cbc312d0ccc14eac719024c5"
-  scorer_sha256: "9b533ca06ae019506bf5ad8adbd7ae484c7e732a53fb42f9c3f7b9c329499c9c"
-  adapter_sha256: "f3f37ea4b4da51bbde5657516139ca13edad274e210a7e432cd5cc9a0eae5756"
-  simulator_commit: "9ed7ed7dbd28ec6e9c6dd18818603244215d0915"
+  simulator_commit: "1782c055c8ba7902673f6d0115302c50eeb29402"
   traffic_seed: "61583"
-  simulator_version: "0.13.148"
-  stock_drive: "9352.425 m, stalled on SW Barnes Road"
-  adapter_drive: "14427.712 m, Nike entrance reached in 3414.783 s"
-  comparison: "competition/westward/results/comparison.json"
+  simulator_version: "0.13.308"
+  scorer_sha256: "e9af5bb1e5ae2f8d0084115a5c39b6f6b9867d2f5221b9d8cd62647ac5e83b20"
+  local_reference: "competition/westward/results/local-r850.json"

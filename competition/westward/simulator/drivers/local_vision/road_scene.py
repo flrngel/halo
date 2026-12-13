@@ -9,7 +9,7 @@ from huggingface_hub import hf_hub_download
 
 from .surround_scene import RIG, ground_point, refine_passing_cars, refine_wide_roofs, remove_background_roofs
 from .lane_paint import camera_markings
-from .vehicle_masks import refine_vehicles, visible_lower_corners
+from .vehicle_masks import phantom_windshield, refine_vehicles, visible_lower_corners
 
 SURFACE_MODEL = "Xenova/segformer-b0-finetuned-cityscapes-1024-1024"
 SURFACE_REVISION = "64e537ca2bf6bf2afc13727ee6bb61cfca9e1048"
@@ -305,15 +305,16 @@ def recover_inside_curb(grid, texture, strokes):
 class RoadSurface:
     def __init__(self):
         opts = ort.SessionOptions()
-        opts.intra_op_num_threads = 2
+        from .camera_runtime import fast_camera
+        self.parallel = fast_camera()
+        opts.intra_op_num_threads = 1 if self.parallel else 2
         opts.inter_op_num_threads = 1
         model = hf_hub_download(SURFACE_MODEL, "onnx/model_quantized.onnx", revision=SURFACE_REVISION)
         self.net = ort.InferenceSession(model, sess_options=opts, providers=["CPUExecutionProvider"])
         self.pixels = {name: ground_pixels(name) for name in NAMES}
 
     def segment(self, cameras):
-        segments = {}
-        for name in self.pixels:
+        def classify(name):
             rgb = cv2.cvtColor(cv2.resize(cameras[name], (320, 180)), cv2.COLOR_BGR2RGB)
             image = cv2.resize(rgb, (320, 192)).astype(np.float32) / 255
             image = (image - np.array([0.485, 0.456, 0.406], np.float32)) / np.array(
@@ -322,8 +323,15 @@ class RoadSurface:
             logits = self.net.run(None, {"pixel_values": image.transpose(2, 0, 1)[None]})[0][0]
             ids = logits.argmax(axis=0)
             prob = 1 / np.exp(logits - logits.max(axis=0)).sum(axis=0)
-            segments[name] = rgb, ids, prob
-        return segments
+            return rgb, ids, prob
+
+        if self.parallel:
+            # One bounded batch. Keep independent input quantization per
+            # view and consume results in camera order before any fusion.
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                return dict(zip(self.pixels, pool.map(classify, self.pixels), strict=True))
+        return {name: classify(name) for name in self.pixels}
 
     def reconstruct(self, cameras, crosswalk_paint, boxes, *, segments=None):
         if segments is None:
@@ -334,6 +342,13 @@ class RoadSurface:
             name: cv2.resize(ids.astype(np.uint8), (320, 180), interpolation=cv2.INTER_NEAREST)
             for name, (_, ids, _) in segments.items()
         }
+        # Reject a contradictory detection before it can seed both the object
+        # tracker and the two-second near-lead memory in the speed controller.
+        if "front-main" in boxes:
+            boxes = {**boxes, "front-main": [
+                detection for detection in boxes["front-main"]
+                if not phantom_windshield(*detection, segments, boxes)
+            ]}
         self.boxes = {
             name: refine_vehicles(boxes[name], labels, name, camera=cameras[name], all_boxes=boxes)
             for name, labels in self.semantic.items()

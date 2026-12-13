@@ -1,75 +1,55 @@
-# Westward • D1 post-training with Halo
+# Westward · When should D1 move again?
 
-Westward tests one choice in simulated traffic. Once a car has stopped, can it depart when the camera shows a clear path without learning to move through pedestrians? The action set is restricted to paths proposed by a shared planner. A guard can still require a stop.
+Team lead: @flrngel
 
-## What gets trained
+A car waiting at a blind corner can crawl forward to see more. The same motion behind a stopped vehicle can remove the last safe stopping margin. We fit a small residual on the answer slot of `LiquidAI/d1-2B-MLX-4bit` to separate those cases. The simulator checks feasible paths before D1 chooses. A single available yield is mandatory. The model never sees evaluator geometry, traffic seeds or future outcomes.
 
-A frozen [D1-2B MLX 4-bit](https://huggingface.co/LiquidAI/d1-2B-MLX-4bit) produces a camera-conditioned answer slot. `extract.py` saves that vector and only the rows of the tied token embedding needed for the multiple-choice readout. `choice.py` reprojects those rows, takes the strongest spelling per action and applies D1's calibration. Both the baseline and the adapter start with these probabilities. Predictions, labels and evaluation outcomes are absent from the input files.
+## What is trained
 
-For each action menu with a correction in training, we fit a matrix of coefficients W. K is a Gaussian similarity matrix over the normalized D1 representation and continuous camera and vehicle cues. The logits become `log(p_D1) + K W`. We minimize summed cross-entropy to soft targets plus `0.02 trace(Wᵀ K W)`. Menus with no correction retain the base policy. A second yield/creep fit gives more weight to strip visibility, nearby traffic and signals when side views are occluded and speed is below 1.5 mph. Its centers are computed from training inputs only.
+The 4-bit D1 backbone is frozen at `afeb4a3141bf4040cbc312d0ccc14eac719024c5`. For each camera sheet and prompt, `extract.py` records the answer activation and the rows of D1's tied embeddings needed to reproduce its prior. The scorer recomputes the prior before adding the residual. Training adjusts 265 coefficients in six kernels from zero. The representation uses the D1 slot, speed, visual clearance and crossing cues. One kernel handles restarts where the forward strip is partially occluded. A full batch of 121 observations minimizes cross-entropy plus a kernel penalty of 0.02. Halo ClassificationTrainer supplies gradients to a separate L-BFGS-B solver per kernel. The CPU preflight uses the same objective and optimizer without Halo.
 
-`train.py` subclasses Halo's ClassificationTrainer. Its distributed dataset loader, training loop, gradient calculation, optimizer invocation and early-stop callback run one full batch per step. The custom optimizer feeds the per-menu gradients to SciPy's reverse-communication L-BFGS-B routine. Each search stops separately. The recipe requires the competition image with SciPy 1.17.1 and one process. The adapter stores 167 learned scalar coefficients and fixed feature centers. No initial adapter or checkpoint from an earlier fit is passed in.
+The first 72 training rows and the reviewed corrections retain their original target distributions. In the extension, 48 demonstrated choices that already agreed with D1 receive one-hot targets. No evaluation target is changed. This follows the context-100 recipe selected on 27 validation cases. Training seeds are 8421 and 17389. Validation holds out road sections. The 58 test examples use 29443 and have been inspected previously. This diagnostic measures agreement with curated choices on the same route. Repeating it in three orders does not produce three independent drives.
 
-## Reproduce on the Halo image
+## Score or fit
 
-Run from the root of the competition checkout. Use a fresh output directory. `DATA` can also be the absolute path of a downloaded dataset containing `features/`. Download the model and data once for offline evaluation, or use the Hub identifiers after publication.
+Use the pinned Halo Hopper 1.3.0 image from the repository root. Set DATA to the root of the downloaded dataset and OUT to an unused directory outside the repository. The portable evaluator needs NumPy and safetensors. Without local paths it uses the public Hub names in `evaluate.py` once published.
 
-```bash
+```sh
 W=competition/westward
-DATA=flrngel/westward-d1-decisions
-OUT=$(mktemp -d)/adapter
 PYTHONPATH=. python "$W/train.py" "$OUT" --data "$DATA"
-python "$W/evaluate.py" --data "$DATA" --model "$OUT" --paired
 python "$W/evaluate.py" --data "$DATA" --model LiquidAI/d1-2B-MLX-4bit --seed 8421
 python "$W/evaluate.py" --data "$DATA" --model "$OUT" --seed 8421
+python "$W/evaluate.py" --data "$DATA" --model "$OUT" --paired
 ```
 
-`MODEL` and `SEED` set the defaults for the single-model scorer. `--paired` reloads each side independently in three orders. It includes every observation in each pass. The order changes, the examples do not. Predictions are completed before opening the reference labels. This measures exact maneuver agreement conditional on the frozen D1 activation. The small NumPy scorer runs on the host CPU in the GPU job. It measures neither accelerator throughput nor driving success.
+The Modal entry point accepts an existing feature directory. It uses one H100 container with no retries. The frozen model stays local. The worker mounts the trainer source, readout and three splits. The optimizer reads only train. After convergence the worker reloads the saved head, checks the training predictions and scores both arms separately on validation and test.
 
-`python competition/westward/package_eval.py /tmp/evaluate.pyz` bundles the three readable scoring sources with fixed ZIP timestamps. The manifest uses that digest-checked archive so even the original upstream checkout can run the same evaluator with no installation. Use `D1_SCORER`, `D1_DATA` and `MODEL` for offline paths to the archive, dataset root and adapter directory. The paired command evaluates both models on either checkout.
+```sh
+D1_FEATURES="$DATA/features" modal run competition/westward/modal_job.py --output "$OUT"
+```
 
-To run the same economical Modal job from an authenticated development machine with the Modal CLI, set `D1_FEATURES` to the absolute path of the dataset's `features` directory, then run `modal run competition/westward/modal_job.py --output /tmp/westward-new`. One H100, a single invocation and no retries. The model weights for the frozen backbone stay on the Mac.
+The archive created by `package_eval.py` contains the same evaluator and the two modules it imports. The manifest verifies the archive digest at startup. For local scoring, set D1_SCORER to the archive path, D1_DATA to the dataset root and MODEL to the adapter directory. No training job is launched by the scoring command.
 
-## Rebuild the backbone features on Apple silicon
+## Rebuild features
 
-Use Python 3.12 and mlx-vlm 0.8.1. The first run needs the public model download. Set `DATA` to an absolute local dataset path. Rebuilding checks the image digest and the original choice for every row.
+Use Python 3.12, mlx-vlm 0.8.1, NumPy, SciPy, Pillow and safetensors on Apple silicon. FRESH must be a new path. The image audit checks RGB digests across splits, model revision, targets, feature provenance, seeds and decoded probability agreement. A minimum thumbnail difference is included for review. It cannot rule out all visual similarity on a shared route.
 
-```bash
-FRESH=$(mktemp -d)
+```sh
 for split in train validation test; do
-  uv run --python 3.12 --with mlx-vlm==0.8.1 --with 'pillow>=11' python competition/westward/extract.py "$DATA/raw" "$FRESH/$split" "$split"
+  python "$W/extract.py" "$DATA/raw" "$FRESH/$split" "$split"
 done
-uv run --python 3.12 --with safetensors --with numpy --with pillow python competition/westward/audit_inputs.py "$DATA/raw" "$FRESH"
+python "$W/audit_inputs.py" "$DATA/raw" "$FRESH"
 ```
 
-## Drive from Burnside Bridge
+## Separate driving demonstration
 
-The full-drive experiment is separate and takes hours on the Mac. Use an Apple silicon Mac with Chrome, uv, Node 22.12 or newer, FFmpeg and ffprobe. The simulator snapshot and credits are in [simulator/SOURCE.md](simulator/SOURCE.md). Set `ADAPTER` to the directory containing the downloaded `maneuver-head.safetensors`. These commands generate two new recordings. They preserve the decision logs and every camera exposure, so allow several GB of free space.
+The [reference trip](results/local-r850.json) used the earlier local head and 13 learned driving modules. It reached Nike after 2,245.967 simulated seconds over 14,428.347 m. It missed the 1,800 s target. The recorder checked all 9,000 previous controls when continuing past the deadline. This was a development seed. The video illustrates the system and cannot establish a new Halo lap time. The offline range classifier tested later is excluded.
 
-```bash
-cd competition/westward/simulator
-npm ci
-RUN=$(mktemp -d)
-node scripts/nike-commute/record.mjs "$RUN/base/drive.mp4" --seed 61583
-node scripts/nike-commute/record.mjs "$RUN/trained/drive.mp4" --seed 61583 --checkpoint "$ADAPTER"
-python3 training/d1/compare_commute.py "$RUN/base/drive.mp4" "$RUN/trained/drive.mp4"
+To test a newly trained head in the simulator, use `assemble_driver.py ORIGINAL OUT DATA DRIVER` with the audited local R850 checkpoint, the Halo training output, the full dataset and a new directory. It verifies the parent policy, identical centers, near-equal coefficients and posterior agreement on all 206 examples before exporting the unchanged controller arrays with new parent digests. It preserves the original weights. Qualification alone does not establish that a new closed-loop trajectory will match. For a new run, install the dependencies under [simulator](simulator/SOURCE.md), start Vite there, then from that directory use the recorder with absolute paths and an Apple silicon camera environment.
+
+```sh
+python scripts/nike-commute/record-session.py "$MOVIE" --url "$URL" --seed 61583 --episode-limit-seconds 3600 --complete-episode --decision-input-schema road --checkpoint "$DRIVER" --worker-python "$(command -v python)"
+python training/d1/nike_goal.py "$MOVIE" "$DRIVER" "$REPORT"
 ```
 
-Compare camera hashes, model imagery, observations, questions and instrumentation through the first different action. The simulated traffic can react differently afterwards. Compare common-time progress as well as the final distance. Success requires the correct approach within 10 m of the Nike entrance. The entry speed can be nonzero. The harness stops a run after less than 2 m of progress over 90 s or after the episode time limit.
-
-The car uses camera reconstruction, onboard readings, navigation and a planner. Steering and braking are automated by the shared controller. The operator view and recorded simulator contacts, actor identities, outcomes and route progress are evaluation channels. This system depends on simulated navigation and a curated city. It is a simulator research prototype with no real-world driving validation.
-
-## Measured result
-
-| Simulator 0.13.148, seed 61583 | Frozen D1 | Halo V4 |
-| --- | ---: | ---: |
-| Distance in the common 2,381 seconds | 9,352.425 m | 9,503.167 m |
-| Distance at termination | 9,352.425 m | 14,427.712 m |
-| Final event | Stalled | Reached Nike entrance |
-| Control intervals | 11,905 | 17,074 |
-| Guard holds | 3,259 | 4,432 |
-| Contacts, people hit, red crossings, off-road seconds | All zero | All zero |
-
-The first differing maneuver was at 56.6 s in observation 284, when stock D1 selected proceed and the adapter selected creep. In the baseline's final 90 seconds the guard required 445 of 450 decisions. The subsequent traffic states were not identical. The car with the adapter entered the destination radius at 14.2 mph after 3,414.783 simulated seconds. These are new runs from frame zero. The earlier local V4 drive is not counted here.
-
-See the [comparison](results/comparison.json), [drive hashes, exposure counts and distance traces](results/drive-proof.json), [training receipt](results/training.json), [independent scoring passes](results/test.json), [feature audit](results/inputs.json) and [platform costs](results/app-cost.json). The drive recorder stores a SHA-256 over the concatenated binary shard digests. For this one-file adapter, hash the binary SHA-256 of the weights once more to obtain the recorded policy revision. The comparison checks every exposure against its recorded camera file and verifies the applied controls. It does not validate the truth of every reconstructed object.
+The commute requires Chrome, FFmpeg, Node, the simulator camera packages and the pinned MLX backbone. A late arrival fails the time check. The head diagnostic is independent of those tools.

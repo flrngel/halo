@@ -14,7 +14,7 @@ from .bus_face import measure_bus_face
 from .camera_box import body_line_directions, fit_body, lamp_components, road_heading
 from .vehicle_masks import paint_color, vegetation_in_other_lenses
 from .wheel_geometry import axle_body, bus_hubs, follow_bus_axles, sedan_flank_box, wheel_hubs, CAR
-from .side_clearance import measure_side_wall
+from .side_clearance import continuous_shoulder, measure_side_wall
 from .roadside_depth import measure_roadside
 from .windshield_motion import WINDSHIELDS, approaching_velocity, grade_registration
 from .traffic_trails import TrafficTrails
@@ -472,6 +472,25 @@ def body_image_box(body, name):
     return [*pts.min(0), *pts.max(0)]
 
 
+def supports_merged_views(body, boxes):
+    """Do not merge a detection outside the reconstructed body's field of view.
+
+    The fitter may drop a clipped or low-score view. In that case its
+    worst-view score says nothing about that rectangle. Reproject the
+    fit into every supplied camera before discarding a separate track.
+    """
+    if body["cameraCount"] == len(boxes):
+        return True
+    for name, ((x, y, width, height), _) in boxes.items():
+        projected = body_image_box(body, name)
+        if projected is None:
+            return False
+        left, top, right, bottom = projected
+        if min(right, x + width) <= max(left, x) or min(bottom, y + height) <= max(top, y):
+            return False
+    return True
+
+
 def align_moving_body(body, boxes, velocity, previous, heading):
     """Resolve a clipped vehicle's heading when its measured motion also explains the image."""
     if not body or body.get("wheelViews") or body.get("stereoFaceViews") or min(np.linalg.norm(velocity), np.linalg.norm(previous)) < 2.8:
@@ -640,6 +659,9 @@ class SurroundScene:
             self.covered_side[side] = min(4, self.covered_side[side] + 1) if evidence else 0
             if self.covered_side[side] >= 2:
                 nearest = min(evidence, key=lambda h: clearance(h["p"]))
+                if continuous_shoulder(side, markings, cameras, nearest["color"], hits):
+                    # Keep the measured surface points in the swept-body checks.
+                    continue
                 side_visibility[side] = dict(
                     view=view,
                     source="upright surface clips the lower camera edge",
@@ -762,7 +784,7 @@ class SurroundScene:
                 matches = body and (body["worstViewIoU"] >= 0.67 or similar)
                 if long_side:
                     matches = body and body["lengthM"] >= 8 and body["worstViewIoU"] >= 0.74
-                if matches and body["cameraCount"] >= 2:
+                if matches and body["cameraCount"] >= 2 and supports_merged_views(body, boxes):
                     g.update(kind=kind, p=p, weight=weight, boxes=boxes, views=g["views"] | other["views"], body=body)
                     groups[j] = None
         groups = [g for g in groups if g]
@@ -1111,6 +1133,7 @@ class SurroundScene:
                 warning["kind"] = riders[warning["id"]]
         rows = [r for r in rows if r["id"] not in merged]
         rows.sort(key=lambda r: clearance((r["rightM"], r["forwardM"])))
+        self.corner_candidates = len(threats)
         hazard = min(threats, key=lambda h: h["clearanceM"], default=None)
         if hazard:
             self.recent_hazard = (time, hazard)

@@ -22,7 +22,14 @@ from drivers.local_vision.memory_pressure import FOOTPRINT_LIMIT, footprint, pre
 
 
 def record(output, url, history=(), pressure_flag=None, branch=None, start_frame=0, seconds=None,
-           episode_limit_seconds=4200, checkpoint=None, initial_alternative=None, seed=None, route_start_m=None):
+           episode_limit_seconds=4200, checkpoint=None, initial_alternative=None, seed=None, route_start_m=None,
+           decision_input_schema="road", complete_episode=False, pace_screen=None):
+    screen = None
+    if pace_screen:
+        from pace_screen import PaceScreen, REASON
+        if complete_episode or branch or initial_alternative or route_start_m or start_frame or seconds is not None:
+            raise ValueError("Use pace screening only for whole-route training attempts")
+        screen = PaceScreen(pace_screen, episode_limit_seconds)
     if (branch and history) or (start_frame and not branch) or (seconds is not None and seconds <= 0):
         raise ValueError("Invalid evaluation range")
     if initial_alternative and history:
@@ -64,11 +71,13 @@ def record(output, url, history=(), pressure_flag=None, branch=None, start_frame
 
     check_memory()
     import cv2
+    from drivers.local_vision.camera_runtime import camera_runtime
+    runtime = camera_runtime()
     from drivers.local_vision.front_objects import DETECTOR, DETECTOR_REVISION
     from drivers.local_vision.direct_policy import SensorPolicy, MODEL, REVISION
     from drivers.local_vision.sensor_harness import SensorHarness
     from drivers.local_vision.road_scene import SURFACE_MODEL, SURFACE_REVISION
-    from drive_history import branch_from, initial_exposure, remember, restore
+    from drive_history import branch_from, evidence_scalar, initial_exposure, remember, restore
 
     cv2.setNumThreads(3)
     with sync_playwright() as pw:
@@ -87,6 +96,12 @@ def record(output, url, history=(), pressure_flag=None, branch=None, start_frame
             source = branch or (history[0] if history else None)
             if source:
                 previous_run = json.loads(source.with_suffix(".result.json").read_text())
+                if previous_run.get("cameraRuntime", {}) != runtime and (
+                    "detector" in runtime or "detector" in (previous_run.get("cameraRuntime") or {})
+                ):
+                    raise ValueError("Cannot change the camera engine during a recording")
+                if not branch and previous_run.get("decisionInputSchema", "road") != decision_input_schema:
+                    raise ValueError("Cannot change decision inputs while resuming a drive")
                 if seed is not None and seed != previous_run["seed"]:
                     raise ValueError("Cannot change the traffic seed when replaying a recording")
                 seed = previous_run["seed"]
@@ -97,6 +112,8 @@ def record(output, url, history=(), pressure_flag=None, branch=None, start_frame
                     first = json.loads(next(previous))
                     # Recordings predating explicit density all used the city preset.
                     traffic_density = first["operator"].get("trafficDensity", "city")
+            if screen and route_start_m:
+                raise ValueError("Cannot screen a resumed section")
             if seed is None:
                 seed = 8421
             if not 0 <= seed <= 0xffffffff:
@@ -129,7 +146,10 @@ def record(output, url, history=(), pressure_flag=None, branch=None, start_frame
             if branch and not exact_alternative:
                 first_frame = branch_from(page, harness, branch, start_frame, check_memory)
             check_memory()
-            policy = SensorPolicy(itinerary, harness=harness, checkpoint=checkpoint)
+            policy = SensorPolicy(itinerary, harness=harness, checkpoint=checkpoint,
+                                  passing_lane_horizon=decision_input_schema == "road-lane-horizon",
+                                  checked_upstream_return=decision_input_schema in ("road-checked-return","road-registered-return"),
+                                  registered_rear_divider=decision_input_schema=="road-registered-return")
             archived_exposure = initial_exposure(branch, start_frame) if exact_alternative else None
             replay_camera_sha = None
             policy.initial_alternative = initial_alternative
@@ -176,6 +196,10 @@ def record(output, url, history=(), pressure_flag=None, branch=None, start_frame
                 has_video = False
                 model_calls = control_ticks = 0
                 segment_start = first_frame
+                # Only wall time spent on committed controls. Exclude startup,
+                # checkpoint restoration, terminal cards and video finalization.
+                timing = dict(camera=0., policyWithD1=0., policyWithoutD1=0.,
+                              applyAndFilm=0., archiveAndMemory=0.)
 
                 def evaluate(expression, *args):
                     try:
@@ -189,6 +213,7 @@ def record(output, url, history=(), pressure_flag=None, branch=None, start_frame
                         return None
 
                 while True:
+                    start_wall = time.perf_counter()
                     observation = evaluate("window.rec.observe()")
                     if observation is None:
                         host_stop = reason = "Browser closed before the next camera exposure"
@@ -200,7 +225,9 @@ def record(output, url, history=(), pressure_flag=None, branch=None, start_frame
                         if original_samples != observation["samples"]:
                             raise ValueError("Replayed instruments differ at the intervention")
                         archived_exposure = None
+                    ready = time.perf_counter()
                     command, label, summary, inference = policy.decide(jpeg, observation["samples"])
+                    decided = time.perf_counter()
                     decision = dict(
                         command=command,
                         label=label,
@@ -222,6 +249,7 @@ def record(output, url, history=(), pressure_flag=None, branch=None, start_frame
                         # session supervisor resumes at the last applied receipt.
                         host_stop = reason = "Browser closed before the next applied control receipt"
                         break
+                    applied = time.perf_counter()
                     state = shot["info"]
                     control_ticks += 1
                     model_calls += inference["decisionInterval"]["modelCalled"]
@@ -243,13 +271,20 @@ def record(output, url, history=(), pressure_flag=None, branch=None, start_frame
                                 command=command,
                                 operator=state,
                                 **({"operatorReference": shot["reference"]} if shot.get("reference") else {}),
-                            )
+                            ),
+                            default=evidence_scalar,
+                            allow_nan=False,
                         )
                         + "\n"
                     )
                     first_frame = state["frame"]
                     remember(recent, state)
                     host_stop = memory_stop()
+                    timing["camera"] += ready - start_wall
+                    phase = "policyWithD1" if inference["decisionInterval"]["modelCalled"] else "policyWithoutD1"
+                    timing[phase] += decided - ready
+                    timing["applyAndFilm"] += applied - decided
+                    timing["archiveAndMemory"] += time.perf_counter() - applied
                     reason = host_stop
                     if state["atGoal"]:
                         reason = "Nike entrance reached"
@@ -259,9 +294,11 @@ def record(output, url, history=(), pressure_flag=None, branch=None, start_frame
                         reason = "Contact with a pedestrian or cyclist"
                     elif state["collisions"]:
                         reason = "Contact with a vehicle or solid obstacle"
-                    elif state["simSeconds"] - recent[0][0] >= 90 and state["odometerM"] - recent[0][1] < 2:
+                    elif screen and screen.observe(state):
+                        reason = REASON
+                    elif not complete_episode and not screen and state["simSeconds"] - recent[0][0] >= 90 and state["odometerM"] - recent[0][1] < 2:
                         reason = "Less than 2 m traveled in 90 seconds"
-                    elif state["simSeconds"] >= episode_limit_seconds:
+                    elif state["frame"] >= 60 * episode_limit_seconds:
                         reason = "episode time limit"
                     if not reason and seconds is not None and first_frame - start_frame >= seconds * 60:
                         reason = "Evaluation window complete"
@@ -300,6 +337,10 @@ def record(output, url, history=(), pressure_flag=None, branch=None, start_frame
                             routeStartM=state.get("routeStartM", 0),
                             policy=policy_name,
                             policyRevision=policy_revision,
+                            decisionInputSchema=decision_input_schema,
+                            cameraRuntime=runtime,
+                            stopOnStall=not complete_episode and not screen,
+                            **({"paceScreen": screen.summary(), "screenedOut": bool(screen.missed)} if screen else {}),
                             detector=DETECTOR,
                             detectorRevision=DETECTOR_REVISION,
                             roadSurfaceModel=SURFACE_MODEL,
@@ -309,6 +350,7 @@ def record(output, url, history=(), pressure_flag=None, branch=None, start_frame
                             decisionHz=5,  # Upper bound for backward-compatible consumers.
                             modelCadence="event-triggered",
                             controlTicks=control_ticks,
+                            controlWallSeconds=timing,
                             modelCalls=model_calls,
                             effectiveModelHz=60*model_calls/max(1, state["frame"]-segment_start),
                             initialAlternative=initial_alternative,
@@ -340,6 +382,9 @@ if __name__ == "__main__":
     parser.add_argument("--initial-alternative", help="Offline comparison: intervene on the first feasible maneuver")
     parser.add_argument("--seed", type=int, help="Traffic seed; inherited when replaying")
     parser.add_argument("--route-start-m", type=float, help="Start a fresh section on the original route")
+    parser.add_argument("--decision-input-schema", choices=("road","road-lane-horizon","road-checked-return","road-registered-return"), default="road")
+    parser.add_argument("--complete-episode", action="store_true", help="Measure the full time window through stationary traffic.")
+    parser.add_argument("--pace-screen", type=Path, help="Stop unlikely training attempts using independent split clocks")
     args = parser.parse_args()
     record(
         args.output,
@@ -354,4 +399,7 @@ if __name__ == "__main__":
         args.initial_alternative,
         args.seed,
         args.route_start_m,
+        args.decision_input_schema,
+        args.complete_episode,
+        args.pace_screen,
     )

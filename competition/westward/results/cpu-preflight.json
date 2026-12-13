@@ -1,0 +1,22 @@
+{
+  "runtime": "CPU Torch model and optimizer only",
+  "torch": "2.10.0",
+  "trainableParameters": 265,
+  "steps": 228,
+  "maxTensorError": 1.642853021621704e-05,
+  "splits": {
+    "train": {
+      "sameChoices": 121,
+      "maxProbabilityError": 1.0843193245513305e-06
+    },
+    "validation": {
+      "sameChoices": 27,
+      "maxProbabilityError": 1.9158395625495928e-07
+    },
+    "test": {
+      "sameChoices": 58,
+      "maxProbabilityError": 6.099449942065238e-07
+    }
+  },
+  "filesSHA256": "2847f038e68515fdd9d05aa70d3d94cd8f81b9a1f581882621aca5adb1c8552a"
+}

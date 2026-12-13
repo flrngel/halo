@@ -9,6 +9,10 @@ import numpy as np
 
 from .front_objects import FrontObjects, RearFaceTracker, close_brake_faces
 from .rear_panel import confirmed_rear_panel
+from .range_quality import provisional
+from .gap_trace import GapTrace
+from .lead_history import LeadHistory, predict as predict_lead
+from .lead_velocity import predictors as lead_features, velocity as observed_velocity
 from .camera_box import forward_clearance
 from .camera_signal import SignalReconstruction
 from .surround_scene import RIG, SurroundScene
@@ -16,6 +20,7 @@ from .cruise import MPS_PER_MPH, VisualLead
 from .road_perception import CAMERA_TO_BUMPER_M, RoadPerception
 from .road_scene import RoadSurface, across_divider, lane_corridor, mapped_junction, measure_lane_shift, opposing_divider, visible_through_body
 from .local_map import LocalRoadMap
+from .median_fit import register_median
 
 DT = 1 / 60
 SENSOR_KEYS = {
@@ -221,6 +226,46 @@ class RouteEstimate:
         )
 
 
+def beyond_bend(track, lane, speed):
+    """Check whether the whole opposing body clears the actual curved lane."""
+    body = track["body"]
+    x, z = body["center"]
+    if (lane is None or not 9 < z < 42 or body.get("axisDeg") is None
+            or body.get("cameraCount", 0) < 2 or body.get("boxIoU", 0) < .72
+            or track.get("cycleAmbiguous") or track["relativeForwardMps"] is None):
+        return False
+    vz = speed + track["relativeForwardMps"]
+    if vz > -1.5 or not all(a[1] < b[1] for a,b in zip(lane,lane[1:])):
+        return False
+    zs = [p[1] for p in lane]
+    xs = [p[0] for p in lane]
+    slope = (np.interp(z+3, zs, xs)-np.interp(z-3, zs, xs))/6
+    yaw = math.radians(body["axisDeg"])
+    if abs(math.sin(yaw-math.atan(slope))) > .32 or abs(slope) > .45:
+        return False
+    vx = track["relativeRightMps"]
+    if vx is None or vx-slope*vz > .65:
+        return False
+    # Evaluate the front and rear axles as well as both corners. A
+    # detected cut-in remains a lead even if its centre clears the bend.
+    for fraction in (-.5, 0., .5):
+        along = fraction * body["lengthM"]
+        for side in (-.5*body["widthM"], .5*body["widthM"]):
+            px = x + math.sin(yaw)*along + math.cos(yaw)*side
+            pz = z + math.cos(yaw)*along - math.sin(yaw)*side
+            if not 0 < pz < zs[-1] or px > np.interp(pz, zs, xs) - 1.52:
+                return False
+    return True
+
+
+def corner_pending(ranges, hazard, speed):
+    """A distant new lead is not evidence that a near bumper has cleared."""
+    # Three observations span 0.6 s at the current 5 Hz planning cadence.
+    # Use the side measurement even if the front detection changes identity.
+    return bool(hazard and abs(speed) <= 1.25 and hazard["clearanceM"] < .35
+                and any(g is not None and g < .5 for g in ranges[-4:]))
+
+
 def camera_views(jpeg):
     sheet = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
     if sheet is None or sheet.shape[:2] != (540, 1280):
@@ -238,11 +283,16 @@ class SensorHarness:
         self.vision = RoadPerception()
         self.detector = FrontObjects()
         self.surround = SurroundScene()
+        self.passing_lamps = {}
         self.signals = SignalReconstruction()
         self.lead = VisualLead()
+        self.lead_history = LeadHistory()
+        self.gap_trace = GapTrace()
         self.time = 0.0
         self.started = False
         self.last_near = None
+        self.recent_ranges = []
+        self.provisional_range = False
         self.rear_face = RearFaceTracker()
 
     def observe(self, jpeg, samples):
@@ -310,8 +360,16 @@ class SensorHarness:
             markings=self.surface.markings,
             registered=self.surface.registered_cars,
         )
+        from .side_brake import update as update_pass_lamps
+        self.passing_lamps = update_pass_lamps(
+            self.passing_lamps, surround["tracks"], self.time, cameras["front-wide"]
+        )
         signal = self.signals.update(cameras, self.route, self.time, bus["wheelSpeedMps"], self.surface.markings)
+        if not self.crossing:
+            register_median(surround["tracks"], self.surface.markings,
+                            self.vectors["cameraSurfaceBands"], bus["wheelSpeedMps"], self.ground)
         divider = None
+        bend_lane = None
         outside_path = set()
         for view, detections in (("front-main", objects), ("front-wide", wide)):
             for obj in detections:
@@ -337,7 +395,7 @@ class SensorHarness:
                 if body["boxIoU"] < 0.68 or body["cameraCount"] < 2:
                     continue
                 gap = forward_clearance(body)
-                if gap is None and body.get("wheelViews"):
+                if gap is None and (body.get("wheelViews") or body.get("unconstrainedCenter")):
                     outside_path.add(matched["id"])
                 if gap is not None and not self.crossing and matched["relativeForwardMps"] is not None:
                     if divider is None:
@@ -350,7 +408,12 @@ class SensorHarness:
                                 lane_options=self.vectors.get("laneOptions", []),
                             )
                             divider = opposing_divider(lane, boundaries)
-                    if across_divider(matched, bus["wheelSpeedMps"], divider):
+                            if (divider and any(start < self.route.station < end-40
+                                                for start,end,_ in self.route.median_runs)):
+                                bend_lane = lane + lane_corridor(self.ground, self.route, bus["wheelSpeedMps"],
+                                    boundaries, stations=(35, 40, 45, 50))
+                    if (across_divider(matched, bus["wheelSpeedMps"], divider)
+                            or beyond_bend(matched, bend_lane, bus["wheelSpeedMps"])):
                         # The tangent shoots across the median on a bend. This
                         # car still participates in every swept-path check.
                         gap = None
@@ -378,6 +441,21 @@ class SensorHarness:
             if v is not None
         }
         raw = min(sources.values(), default=None)
+        # A lone monocular range still constrains the current command. If
+        # it vanishes on the next exposure, avoid coasting a fictitious
+        # stopped vehicle through the newly observed pavement.
+        if self.provisional_range and raw is None:
+            self.lead.samples.clear()
+            self.last_near = None
+        self.provisional_range = False
+        if raw is not None and all(g > raw + 2 for k, g in sources.items() if k not in ("frontMain", "frontWide")):
+            is_wide = wide_lead is not None and wide_lead["gapM"] == raw
+            obj, other = (wide_lead, lead) if is_wide else (lead, wide_lead)
+            if not other or abs(other["gapM"] - raw) > 2:
+                self.provisional_range = provisional(obj, other, surround["tracks"], is_wide,
+                    self.vectors["cameraSurfaceBands"], bus["wheelSpeedMps"], self.recent_ranges)
+        acquired = raw is not None and all(d is None for d in self.recent_ranges[-2:])
+        self.recent_ranges = [*self.recent_ranges[-3:], raw]
         if raw is not None and raw < 10:
             tracks = {key: obj.get("trackId") for key, obj in (("frontMain", lead), ("frontWide", wide_lead))
                       if obj is not None}
@@ -401,6 +479,14 @@ class SensorHarness:
         surface = max(0.0, surface - CAMERA_TO_BUMPER_M) if surface is not None else None
         speed = bus["wheelSpeedMps"]
         gap, lead_speed = self.lead.update(self.time, raw, speed)
+        estimate = lead_features(surround["tracks"], lead, wide_lead, gap, speed, lead_speed)
+        if estimate:
+            lead_speed = observed_velocity(estimate)
+        trace = self.gap_trace.update(bus, lead, wide_lead, sources, surround["tracks"],
+                                      self.vectors["cameraSurfaceBands"], lead_speed)
+        window = self.lead_history.update(self.time, bus, lead, wide_lead, estimate, lead_speed, brake_faces)
+        if window:
+            lead_speed = predict_lead(window)
         if coast_gap is not None and (gap is None or coast_gap < gap):
             gap, lead_speed = coast_gap, 0.0
         closing = None if lead_speed is None else speed - lead_speed
@@ -412,6 +498,12 @@ class SensorHarness:
                 laneHeadingDeg=rounded(vision["laneHeadingDeg"]),
                 laneInlierFraction=rounded(vision["laneInlierFraction"]),
                 rangeObserved=raw is not None,
+                rangeAcquired=acquired,
+                openingTrace=self.gap_trace.opening(trace, gap, raw, speed),
+                provisionalRange=self.provisional_range,
+                **({"pendingCornerClearance": True} if corner_pending(
+                    self.recent_ranges, surround["cornerHazard"], speed
+                ) else {}),
                 rangeSources=sources,
                 rearBrakeFaces=brake_faces,
                 rearLampHousings=rear_panel,

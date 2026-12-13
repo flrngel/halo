@@ -74,8 +74,19 @@ def close_brake_faces(image, spec):
             continue
         if min(left[4], right[4]) < .28 * max(left[4], right[4]):
             continue
-        if max(left[2], right[2], left[3], right[3]) > .27 * span:
+        # A pair of tiny, unrelated lamps in adjacent lanes can enclose
+        # another vehicle's high stop light. Check the size and orientation
+        # of both outer lenses relative to their separation.
+        if max(left[2], right[2], left[3], right[3]) > .37 * span:
             continue
+        if span > .15 * width:
+            if min(max(lamp[2], lamp[3]) for lamp in (left, right)) < .105 * span:
+                continue
+            if min(left[2], right[2]) < .4 * max(left[2], right[2]):
+                continue
+            if (left[2] > 1.4 * left[3] and right[3] > right[2]) or (
+                    right[2] > 1.4 * right[3] and left[3] > left[2]):
+                continue
         high = next((c for c in high_lights if abs(c[0]-mid) < .11*span and .10*span < row-c[1] < .68*span
                      and c[2] >= 1.5*c[3] and .06*span < c[2] < .38*span), None)
         if high is None:
@@ -165,7 +176,13 @@ class RearFaceTracker:
 class FrontObjects:
     def __init__(self):
         path = hf_hub_download(DETECTOR, "object_detection_yolox_2022nov.onnx", revision=DETECTOR_REVISION)
-        self.net = cv2.dnn.readNet(path)
+        from .camera_runtime import fast_camera
+        self.batched = fast_camera()
+        if self.batched:
+            from .mlx_detector import Detector
+            self.net = Detector(path)
+        else:
+            self.net = cv2.dnn.readNet(path)
         grids, strides = [], []
         for stride in (8, 16, 32):
             y, x = np.mgrid[: 640 // stride, : 640 // stride]
@@ -176,6 +193,9 @@ class FrontObjects:
     def _boxes(self, board):
         self.net.setInput(cv2.dnn.blobFromImage(board, swapRB=True))
         rows = self.net.forward()[0]
+        return self._decode(rows)
+
+    def _decode(self, rows):
         labels = rows[:, 5:].argmax(axis=1)
         scores = rows[:, 4] * rows[np.arange(len(rows)), 5 + labels]
         selected = np.flatnonzero((scores > 0.24) & np.isin(labels, [*CLASSES, 9]))
@@ -192,23 +212,27 @@ class FrontObjects:
 
     def detect_views(self, cameras):
         """Keep main/wide detail. Six other native 320x180 views fit in one inference."""
-        results = {}
-        for name in ("front-main", "front-wide"):
-            image = cv2.resize(cameras[name], (640, 360))
-            board = np.full((640, 640, 3), 114, np.uint8)
-            board[:360] = image
-            results[name] = [
-                (box, label, score)
-                for box, label, score in self._boxes(board)
-                if 0 <= box[1] + box[3] / 2 < 360
-            ]
-        names = [name for name in cameras if name not in results]
-        board = np.full((640, 640, 3), 114, np.uint8)
+        front = ("front-main", "front-wide")
+        boards = np.full((3, 640, 640, 3), 114, np.uint8)
+        for i, name in enumerate(front):
+            boards[i, :360] = cv2.resize(cameras[name], (640, 360))
+        names = [name for name in cameras if name not in front]
         for i, name in enumerate(names):
             x, y = (i % 2) * 320, (i // 2) * 200
-            board[y : y + 180, x : x + 320] = cameras[name]
-            results[name] = []
-        for (x, y, w, h), label, score in self._boxes(board):
+            boards[2, y : y + 180, x : x + 320] = cameras[name]
+
+        if self.batched:
+            boxes = [self._decode(rows) for rows in self.net(boards)]
+        else:
+            boxes = [self._boxes(board) for board in boards]
+        results = {name: [] for name in (*front, *names)}
+        for i, name in enumerate(front):
+            results[name] = [
+                (box, label, score)
+                for box, label, score in boxes[i]
+                if 0 <= box[1] + box[3] / 2 < 360
+            ]
+        for (x, y, w, h), label, score in boxes[2]:
             cx, cy = x + w / 2, y + h / 2
             if not (0 <= cx < 640 and 0 <= cy < 580 and cy % 200 < 180):
                 continue
