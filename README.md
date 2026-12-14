@@ -8,6 +8,8 @@ https://github.com/user-attachments/assets/b04b7b24-fac5-4230-b585-32fa33f94528
 
 Our local D1 driver, R850, reached the Nike entrance in Beaverton with **zero contacts and zero red-light crossings**. The video runs continuously from the bridge to the Nike entrance, including every stop. Watch the estimated road beside the operator’s reference view.
 
+[**Run the Westward simulator**](https://github.com/flrngel/westward#run-locally) · [What D1 chose on the drive](https://github.com/flrngel/westward/blob/main/docs/r850.md) · [R850 source snapshot](https://github.com/flrngel/westward/tree/r850)
+
 ## When should a stopped car move again?
 
 After that drive, we trained a small decision head for LiquidAI D1 with Halo on a Modal H100. It corrected two of three mistakes in 58 reviewed traffic scenes. Both times, the car could have crept forward to see more. We tested the exported head in a [separate 55-second drive](competition/westward/results/local-reload.json).
@@ -70,6 +72,6 @@ The [training guide](competition/westward/README.md) covers feature extraction, 
 
 Team lead: [@flrngel](https://github.com/flrngel) · White Circle Halo Competition · Hugging Face post-training (`ft-hf`) · Modal
 
-[Submission](competition/SUBMISSION.md) · [Manifest](competition/submission.yaml) · [Simulator source](competition/westward/simulator/SOURCE.md) · [White Circle’s competition guide](https://github.com/whitecircle/halo/tree/competition#submit)
+[Submission](competition/SUBMISSION.md) · [Manifest](competition/submission.yaml) · [Bundled simulator](competition/westward/simulator/SOURCE.md) · [White Circle’s competition guide](https://github.com/whitecircle/halo/tree/competition#submit)
 
 This fork builds on [Halo 1.3.0](https://github.com/whitecircle/halo/tree/f872dce7b4711790923f7981f4140d48be60b4d3). See the [Halo license](LICENSE), [Apache 2.0 terms for separate code](APACHE-2.0.txt) and [model license](https://huggingface.co/flrngel/westward-d1-halo-r850/blob/main/LICENSE). Map © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), with USGS terrain and Oregon aerial imagery. See [data sources and attribution](competition/westward/simulator/public/data/SOURCES.md).
